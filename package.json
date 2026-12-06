@@ -25,7 +25,7 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.8.2",
+    "@cloudflare/vitest-plugin": "^1.10.0",
     "@redocly/openapi-core": "2.82.0",
     "@utcp/http": "1.1.14",
     "@utcp/sdk": "1.2.0",
