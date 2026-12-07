@@ -15,11 +15,23 @@ function namesFromVarsExample(contents) {
 function requiredClientTokenNames(source) {
   return [...source.matchAll(/^\s{2}[a-z_]+: \{([\s\S]*?)^\s{2}\},/gm)]
     .filter(([, body]) => /\brequired:\s*true\b/.test(body))
-    .map(([, body]) => body.match(/\btokenEnv:\s*"([A-Z][A-Z0-9_]*)"/)?.[1])
-    .filter(Boolean);
+    .map(([, body]) => {
+      const name = body.match(/\btokenEnv:\s*"([A-Z][A-Z0-9_]*)"/)?.[1];
+      if (!name) throw new Error("required client block is missing a valid tokenEnv");
+      return name;
+    });
 }
 
 const varsExampleNames = namesFromVarsExample(varsExample);
+
+test("required client token names reject missing and malformed tokenEnv fields", () => {
+  for (const tokenEnvField of ["", 'tokenEnv: "bad-name",']) {
+    assert.throws(
+      () => requiredClientTokenNames(`  kaseki: {\n    required: true,\n    ${tokenEnvField}\n  },`),
+      /required client block is missing a valid tokenEnv/,
+    );
+  }
+});
 
 test("production Wrangler config keeps Worker Preview URLs disabled", () => {
   assert.equal(config.preview_urls, false);
