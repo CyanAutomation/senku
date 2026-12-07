@@ -39,6 +39,8 @@ Rotate without a lock-step deployment: configure a distinct next token on Senku,
 
 `/healthz` checks that the Worker responds. `/readyz` checks machine-token structure and distinctness, the `OPENROUTER_API_KEY` binding, `JEV_MODEL`, `SENKU_PROVIDER_TIMEOUT_MS`, rate-limit bindings, and timeout syntax. It does not call the provider or validate `SENKU_PUBLIC_BASE_URL`. UTCP manual generation requires that trusted origin separately; this keeps discovery URL configuration from determining whether evaluation is ready.
 
+When `/readyz` returns its generic 503 response, protected Worker logs emit only stable category codes: `readyz_machine_token_invalid`, `readyz_machine_tokens_not_distinct`, `readyz_provider_configuration_invalid`, `readyz_limiter_binding_missing`, `readyz_limiter_binding_invalid`, or `readyz_provider_timeout_invalid`. Correct only the reported category: restore valid, distinct required machine tokens; check the existing OpenRouter key binding and allowlisted model; restore or repair the rate-limit binding; or set the timeout to an integer from 1,000 through 30,000 ms. Readiness does not call the provider or exercise rate-limit buckets.
+
 Worker logs use `head_sampling_rate: 1.0`; traces use `head_sampling_rate: 0.01`. Logs contain operational metadata such as identity, profile, model, request/correlation IDs, status, timings, usage, and attempt counts, not prompts, evidence, answers, credentials, or provider bodies. Review account log-retention and ingestion limits before relying on ongoing full log capture. Trace sampling remains independent of log sampling. See Cloudflare's [Workers Logs guidance](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
 
 ## Provider canary

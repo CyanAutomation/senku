@@ -1,4 +1,4 @@
-import { areMachineTokenCredentialsDistinct, authenticateBearer, type AuthenticationResult } from "./auth/bearer";
+import { authenticateBearer, machineTokenReadiness, type AuthenticationResult } from "./auth/bearer";
 import { canEvaluateProfile, type ClientIdentity } from "./auth/permissions";
 import { ApiError, errorResponse } from "./api/errors";
 import { apiDocsRedirectResponse, apiDocsResponse } from "./api/docs";
@@ -13,14 +13,12 @@ import { isPlainRecord } from "./contracts/records";
 import { evaluateProfile } from "./decisions/profile-engine";
 import { profileRegistry, type RegisteredProfileId } from "./decisions/profile-registry";
 import {
-  DEFAULT_PROVIDER_TIMEOUT_MS,
-  MAX_PROVIDER_TIMEOUT_MS,
-  MIN_PROVIDER_TIMEOUT_MS,
-  resolveProviderConfig,
+  providerConfigurationIsValid,
+  providerTimeoutMs,
   type ProviderDiagnosticCode,
 } from "./providers/openrouter/decisions";
 import { consoleLogger, safeLog, type Logger } from "./observability/log";
-import { checkRateLimit } from "./admission/rate-limit";
+import { checkRateLimit, rateLimitBindingIsUsable } from "./admission/rate-limit";
 import { correlationIdFromHeader } from "./http/correlation-id";
 import { parseSenkuDeadlineMs } from "./http/deadline";
 
@@ -56,18 +54,29 @@ function elapsedMs(started: number): number {
   return Math.max(0, Math.round(performance.now() - started));
 }
 
-function timeoutIsStructurallyValid(env: Environment): boolean {
-  const raw = env.SENKU_PROVIDER_TIMEOUT_MS?.trim();
-  const value = raw ? Number(raw) : DEFAULT_PROVIDER_TIMEOUT_MS;
-  return Number.isInteger(value) && value >= MIN_PROVIDER_TIMEOUT_MS && value <= MAX_PROVIDER_TIMEOUT_MS;
-}
+type ReadinessFailureCode =
+  | "readyz_machine_token_invalid"
+  | "readyz_machine_tokens_not_distinct"
+  | "readyz_provider_configuration_invalid"
+  | "readyz_limiter_binding_missing"
+  | "readyz_limiter_binding_invalid"
+  | "readyz_provider_timeout_invalid";
 
-function ready(env: Environment): boolean {
-  return areMachineTokenCredentialsDistinct(env)
-    && resolveProviderConfig(env).ok
-    && Boolean(env.SENKU_RATE_LIMIT_IP && env.SENKU_RATE_LIMIT_KASEKI
-      && env.SENKU_RATE_LIMIT_SOYUZ && env.SENKU_RATE_LIMIT_RUSTY_FOSSIL)
-    && timeoutIsStructurallyValid(env);
+function readinessFailureCodes(env: Environment): ReadinessFailureCode[] {
+  const failures: ReadinessFailureCode[] = [];
+  const tokenReadiness = machineTokenReadiness(env);
+  if (tokenReadiness === "invalid") failures.push("readyz_machine_token_invalid");
+  if (tokenReadiness === "not_distinct") failures.push("readyz_machine_tokens_not_distinct");
+  if (!providerConfigurationIsValid(env)) failures.push("readyz_provider_configuration_invalid");
+  const limiterBindings = [env.SENKU_RATE_LIMIT_IP, env.SENKU_RATE_LIMIT_KASEKI, env.SENKU_RATE_LIMIT_SOYUZ,
+    env.SENKU_RATE_LIMIT_RUSTY_FOSSIL];
+  if (limiterBindings.some((binding) => binding === undefined)) {
+    failures.push("readyz_limiter_binding_missing");
+  } else if (!limiterBindings.every(rateLimitBindingIsUsable)) {
+    failures.push("readyz_limiter_binding_invalid");
+  }
+  if (providerTimeoutMs(env) === undefined) failures.push("readyz_provider_timeout_invalid");
+  return failures;
 }
 
 function hasJsonContentType(request: Request): boolean {
@@ -259,11 +268,13 @@ function methodNotAllowed(id: string, expectedMethod: string): Response {
   return response;
 }
 
-function healthRouteResponse(path: string, request: Request, env: Environment, id: string): Response | null {
+function healthRouteResponse(path: string, request: Request, env: Environment, id: string, logger: Logger): Response | null {
   if (path !== "/healthz" && path !== "/readyz") return null;
   if (request.method !== "GET") return methodNotAllowed(id, "GET");
   if (path === "/healthz") return jsonResponse({ status: "ok" });
-  const isReady = ready(env);
+  const failures = readinessFailureCodes(env);
+  for (const code of failures) safeLog(logger, { code });
+  const isReady = failures.length === 0;
   return jsonResponse({ status: isReady ? "ready" : "not_ready" }, isReady ? 200 : 503);
 }
 
@@ -547,7 +558,7 @@ export function createWorker(dependencies: WorkerDependencies = {}): {
         if (request.method !== "GET") return methodNotAllowed(id, "GET");
         return path === "/docs" ? apiDocsRedirectResponse() : apiDocsResponse();
       }
-      const healthResponse = healthRouteResponse(path, request, env, id);
+      const healthResponse = healthRouteResponse(path, request, env, id, runtime.logger);
       if (healthResponse) return healthResponse;
 
       const route = matchProtectedRoute(path);
