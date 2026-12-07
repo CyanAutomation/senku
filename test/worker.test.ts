@@ -29,6 +29,17 @@ describe("Worker routes", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("accepts the existing OpenRouter secret as the provider authorization source", async () => {
+    const directOpenRouterEnv = { ...env };
+    delete directOpenRouterEnv.SENKU_PROVIDER_AUTHORIZATION;
+    directOpenRouterEnv.OPENROUTER_API_KEY = "synthetic-openrouter-key";
+    const worker = createWorker({ logger: () => undefined });
+    const ready = await worker.fetch(new Request("https://senku.test/readyz"), directOpenRouterEnv);
+
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ status: "ready" });
+  });
+
   it("advertises GET for unsupported health and readiness methods", async () => {
     const worker = createWorker({ logger: () => undefined });
     for (const path of ["/healthz", "/readyz"]) {

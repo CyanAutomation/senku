@@ -92,7 +92,11 @@ export type ProviderConfig =
 
 export function resolveProviderConfig(env: Environment): ProviderConfig {
   const configuredRequestUrl = env.SENKU_PROVIDER_REQUEST_URL?.trim();
-  const authorizationHeader = env.SENKU_PROVIDER_AUTHORIZATION?.trim();
+  const configuredAuthorization = env.SENKU_PROVIDER_AUTHORIZATION;
+  const openRouterApiKey = env.OPENROUTER_API_KEY?.trim();
+  const authorizationHeader = configuredAuthorization !== undefined
+    ? configuredAuthorization.trim()
+    : openRouterApiKey ? `Bearer ${openRouterApiKey}` : undefined;
   const requestUrl = resolveSecureRequestUrl(configuredRequestUrl);
   const configuredModel = env.JEV_MODEL;
   const timeoutValue = env.SENKU_PROVIDER_TIMEOUT_MS?.trim();

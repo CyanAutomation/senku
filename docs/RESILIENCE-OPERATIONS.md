@@ -37,7 +37,7 @@ Rotate without a lock-step deployment: configure a distinct next token on Senku,
 
 ## Readiness and telemetry
 
-`/healthz` checks that the Worker responds. `/readyz` checks machine-token structure and distinctness, `SENKU_PROVIDER_REQUEST_URL`, `SENKU_PROVIDER_AUTHORIZATION`, `JEV_MODEL`, `SENKU_PROVIDER_TIMEOUT_MS`, rate-limit bindings, and timeout syntax. It does not call the provider or validate `SENKU_PUBLIC_BASE_URL`. UTCP manual generation requires that trusted origin separately; this keeps discovery URL configuration from determining whether evaluation is ready.
+`/healthz` checks that the Worker responds. `/readyz` checks machine-token structure and distinctness, `SENKU_PROVIDER_REQUEST_URL`, provider authorization (explicit `SENKU_PROVIDER_AUTHORIZATION` or a Bearer header derived from `OPENROUTER_API_KEY`), `JEV_MODEL`, `SENKU_PROVIDER_TIMEOUT_MS`, rate-limit bindings, and timeout syntax. It does not call the provider or validate `SENKU_PUBLIC_BASE_URL`. UTCP manual generation requires that trusted origin separately; this keeps discovery URL configuration from determining whether evaluation is ready.
 
 Worker logs use `head_sampling_rate: 1.0`; traces use `head_sampling_rate: 0.01`. Logs contain operational metadata such as identity, profile, model, request/correlation IDs, status, timings, usage, and attempt counts, not prompts, evidence, answers, credentials, or provider bodies. Review account log-retention and ingestion limits before relying on ongoing full log capture. Trace sampling remains independent of log sampling. See Cloudflare's [Workers Logs guidance](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
 

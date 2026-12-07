@@ -281,6 +281,28 @@ describe("OpenRouter provider", () => {
     expect(resolveProviderConfig({ ...base, SENKU_PROVIDER_AUTHORIZATION: "" })).toEqual({ ok: false });
   });
 
+  it("uses the existing OpenRouter secret as Bearer authorization when no override is configured", () => {
+    const base = {
+      SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
+    };
+
+    expect(resolveProviderConfig({ ...base, OPENROUTER_API_KEY: "synthetic-openrouter-key" })).toMatchObject({
+      ok: true,
+      authorizationHeader: "Bearer synthetic-openrouter-key",
+    });
+    expect(resolveProviderConfig({ ...base, OPENROUTER_API_KEY: "" })).toEqual({ ok: false });
+    expect(resolveProviderConfig({
+      ...base,
+      OPENROUTER_API_KEY: "synthetic-openrouter-key",
+      SENKU_PROVIDER_AUTHORIZATION: "TestCredential explicit-override",
+    })).toMatchObject({ ok: true, authorizationHeader: "TestCredential explicit-override" });
+    expect(resolveProviderConfig({
+      ...base,
+      OPENROUTER_API_KEY: "synthetic-openrouter-key",
+      SENKU_PROVIDER_AUTHORIZATION: "",
+    })).toEqual({ ok: false });
+  });
+
   it("constrains configuration to the exact selected model alias", () => {
     expect(DEFAULT_JEV_MODEL).toBe("~typesafe/jev-latest");
     const base = {

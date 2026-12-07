@@ -3,6 +3,7 @@ import type { ChoiceQuestion, DecisionQuestion, DecisionRequest, ScoreQuestion }
 interface ProviderResponseOptions {
   invalid?: boolean;
   noul?: number;
+  choice?: string;
   choiceConfidence?: number | null;
   score?: number;
   scoreProbabilityIndex?: number;
@@ -11,10 +12,12 @@ interface ProviderResponseOptions {
 
 function choiceAnswer(question: ChoiceQuestion, options: ProviderResponseOptions) {
   const keys = Object.keys(question.criteria);
+  const choice = options.choice ?? keys[0];
+  if (!keys.includes(choice)) throw new Error("simulated_choice_not_in_question_criteria");
   return {
     type: "choice",
-    choice: keys[0],
-    probabilities: Object.fromEntries(keys.map((choice, index) => [choice, index === 0 ? 1 : 0])),
+    choice,
+    probabilities: Object.fromEntries(keys.map((key) => [key, key === choice ? 1 : 0])),
     confidence: options.choiceConfidence ?? null,
   };
 }
