@@ -114,8 +114,6 @@ export interface ErrorResponse {
 }
 
 export interface Environment {
-  SENKU_PROVIDER_REQUEST_URL?: string;
-  SENKU_PROVIDER_AUTHORIZATION?: string;
   OPENROUTER_API_KEY?: string;
   SENKU_KASEKI_API_TOKEN?: string;
   SENKU_KASEKI_API_TOKEN_NEXT?: string;

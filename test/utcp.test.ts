@@ -14,13 +14,12 @@ const isPerfSmoke = typeof __SENKU_PERF_SMOKE__ !== "undefined" && __SENKU_PERF_
 
 const KASEKI_TOKEN = "utcp-kaseki-synthetic-token-0123456789abcdef";
 const SOYUZ_TOKEN = "utcp-soyuz-synthetic-token-0123456789abcdef";
-const PROVIDER_AUTHORIZATION = "TestCredential synthetic-provider-value-never-in-manual";
+const OPENROUTER_API_KEY = "synthetic-provider-value-never-in-manual";
 const LOCAL_BASE_URL = "http://127.0.0.1:8787";
 const rateLimit = { limit: async () => ({ success: true }) };
 
 const environment: Environment = {
-  SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-  SENKU_PROVIDER_AUTHORIZATION: PROVIDER_AUTHORIZATION,
+  OPENROUTER_API_KEY,
   SENKU_KASEKI_API_TOKEN: KASEKI_TOKEN,
   SENKU_SOYUZ_API_TOKEN: SOYUZ_TOKEN,
   SENKU_RATE_LIMIT_IP: rateLimit,
@@ -154,8 +153,8 @@ const runTriageRequest = {
       expect(JSON.stringify(tool.inputs)).toContain('"schemaVersion"');
       expect(JSON.stringify(tool.outputs)).toContain('"additionalProperties"');
       expect(JSON.stringify(tool.outputs)).toContain('"confidence"');
-      expect(JSON.stringify(tool)).not.toMatch(/SENKU_(?:KASEKI|SOYUZ)_API_TOKEN|SENKU_PROVIDER_AUTHORIZATION/);
-      expect(JSON.stringify(tool)).not.toContain(PROVIDER_AUTHORIZATION);
+      expect(JSON.stringify(tool)).not.toMatch(/SENKU_(?:KASEKI|SOYUZ)_API_TOKEN|OPENROUTER_API_KEY/);
+      expect(JSON.stringify(tool)).not.toContain(OPENROUTER_API_KEY);
       expect(JSON.stringify(tool.inputs)).not.toMatch(/\$ref|oneOf|anyOf/);
       expect(JSON.stringify([tool.inputs, tool.outputs])).not.toMatch(/"x-[^"]+"\s*:/);
       const profileId = /\/v1\/profiles\/([a-z0-9_]+)\/evaluate$/.exec(tool.tool_call_template.url)![1];
@@ -165,7 +164,7 @@ const runTriageRequest = {
       expect(tool.outputs).toEqual(projectJsonSchemaForUtcp(profileEvaluationResponseSchema(profile, profileAnswersSchema(profile))));
     }
     expect(JSON.stringify(kaseki)).not.toContain("/v1/decisions");
-    expect(JSON.stringify(kaseki)).not.toContain("provider.example.invalid");
+    expect(JSON.stringify(kaseki)).not.toContain("openrouter.ai");
 
     const malformed = structuredClone(kaseki);
     (malformed.tools[0] as unknown as { description: string }).description = null as unknown as string;
@@ -375,7 +374,7 @@ const runTriageRequest = {
         await expect(invalidClient.callTool("senku.assess_task_admission", { request })).rejects.toThrow();
       }
       expect(invalidRequests.slice(1).map((item) => item.status)).toEqual([400, 400, 413]);
-      expect(invalidRequests.slice(1).every((item) => !item.responseBody.includes(PROVIDER_AUTHORIZATION))).toBe(true);
+      expect(invalidRequests.slice(1).every((item) => !item.responseBody.includes(OPENROUTER_API_KEY))).toBe(true);
       expect(invalidRequests[2].responseBody).not.toContain("private-invalid-evidence-marker");
       expect(provider).not.toHaveBeenCalled();
     } finally {
@@ -416,7 +415,7 @@ const runTriageRequest = {
       items: { properties: { output: { description: "Senku also enforces a UTF-8 byte limit of 2000 bytes." } } },
     });
     expect(JSON.stringify(nested)).not.toMatch(/"x-[^"]+"\s*:/);
-  expect(serializeUtcpManual("kaseki", LOCAL_BASE_URL)).not.toContain(PROVIDER_AUTHORIZATION);
+  expect(serializeUtcpManual("kaseki", LOCAL_BASE_URL)).not.toContain(OPENROUTER_API_KEY);
 
     const openapi = buildOpenApiDocument("kaseki") as { paths: Record<string, unknown> };
     expect(openapi.paths).toHaveProperty("/utcp");

@@ -7,6 +7,8 @@ import { classifyProviderFetchFailure, providerErrorFingerprint } from "./fetch-
 import { readBoundedResponse, validateProviderPayload } from "./response";
 import { parseRetryAfterSeconds } from "../../http/retry-after";
 
+const OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
+
 export async function requestOpenRouterDecision(
   request: DecisionRequest,
   config: Extract<ProviderConfig, { ok: true }>,
@@ -37,7 +39,7 @@ export async function requestOpenRouterDecision(
       body,
     };
     try {
-      new Request(config.requestUrl, init);
+      new Request(OPENROUTER_DECISIONS_URL, init);
     } catch {
       throw new ProviderError("PROVIDER_UNAVAILABLE", false, { diagnosticCode: "provider_request_construction_failed", attemptCount: 0 });
     }
@@ -45,7 +47,7 @@ export async function requestOpenRouterDecision(
       attemptCount += 1;
       let response: Response;
       try {
-        response = await fetchImpl(config.requestUrl, init);
+        response = await fetchImpl(OPENROUTER_DECISIONS_URL, init);
       } catch (error) {
         const providerFetchFailureClass = classifyProviderFetchFailure(error, controller.signal.aborted);
         const fingerprint = providerErrorFingerprint(error);

@@ -124,8 +124,7 @@ function rawAnswers(questions: ProfileQuestions): Record<string, DecisionAnswer>
 }
 
 const env: Environment = {
-  SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-  SENKU_PROVIDER_AUTHORIZATION: "TestCredential test-provider-authorization",
+  OPENROUTER_API_KEY: "test-provider-authorization",
   JEV_MODEL: "~typesafe/jev-latest",
   SENKU_PROVIDER_TIMEOUT_MS: "15000",
 };

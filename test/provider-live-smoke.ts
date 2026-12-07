@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SCHEMA_VERSION, type DecisionRequest } from "../src/contracts/decisions";
 import { DEFAULT_JEV_MODEL, ProviderError, requestOpenRouterDecision, resolveProviderConfig } from "../src/providers/openrouter/decisions";
 
-// Optional live integration smoke test. The runtime URL and authorization value are supplied by the operator.
+// Optional live integration smoke test. The operator supplies a dedicated, budget-capped OpenRouter key.
 const syntheticRequest: DecisionRequest = {
   schemaVersion: SCHEMA_VERSION,
   state: { source: "manual_live_smoke", note: "Synthetic non-sensitive provider compatibility check." },
@@ -25,14 +25,17 @@ function environment(): Record<string, string | undefined> {
 describe("explicit live provider smoke test", () => {
   it("makes one bounded JEV request and validates the configured provider response", async () => {
     const env = environment();
-    const requestUrl = env.SENKU_PROVIDER_REQUEST_URL;
-    const authorizationHeader = env.SENKU_PROVIDER_AUTHORIZATION;
-    if (!requestUrl || !authorizationHeader) {
-      throw new Error("Configure the provider request URL and authorization value before running the live smoke test.");
+    // Keep the existing isolated CI credential without forwarding a gateway credential
+    // from a legacy canary configured for a different route.
+    const canaryKey = env.SENKU_PROVIDER_REQUEST_URL === "https://openrouter.ai/api/alpha/decisions"
+      ? /^Bearer ([^\s]+)$/i.exec(env.SENKU_PROVIDER_AUTHORIZATION ?? "")?.[1]
+      : undefined;
+    const openRouterKey = env.OPENROUTER_API_KEY?.trim() || canaryKey;
+    if (!openRouterKey) {
+      throw new Error("Configure the dedicated OpenRouter key before running the live smoke test.");
     }
     const config = resolveProviderConfig({
-      SENKU_PROVIDER_REQUEST_URL: requestUrl,
-      SENKU_PROVIDER_AUTHORIZATION: authorizationHeader,
+      OPENROUTER_API_KEY: openRouterKey,
       JEV_MODEL: env.JEV_MODEL ?? DEFAULT_JEV_MODEL,
       SENKU_PROVIDER_TIMEOUT_MS: env.SENKU_PROVIDER_TIMEOUT_MS ?? "15000",
     });

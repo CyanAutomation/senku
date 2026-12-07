@@ -7,7 +7,6 @@ export const ALLOWED_JEV_MODELS = [DEFAULT_JEV_MODEL, "typesafe/jev-1.14-2026101
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 15_000;
 export const MIN_PROVIDER_TIMEOUT_MS = 1_000;
 export const MAX_PROVIDER_TIMEOUT_MS = 30_000;
-const MAX_PROVIDER_URL_BYTES = 2_048;
 const MAX_AUTHORIZATION_HEADER_BYTES = 4_096;
 
 export type ProviderErrorCode = "PROVIDER_TIMEOUT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_RATE_LIMITED" | "INVALID_PROVIDER_RESPONSE";
@@ -87,23 +86,18 @@ export class ProviderError extends Error {
 }
 
 export type ProviderConfig =
-  | { ok: true; requestUrl: string; authorizationHeader: string; model: string; timeoutMs: number }
+  | { ok: true; authorizationHeader: string; model: string; timeoutMs: number }
   | { ok: false };
 
 export function resolveProviderConfig(env: Environment): ProviderConfig {
-  const configuredRequestUrl = env.SENKU_PROVIDER_REQUEST_URL?.trim();
-  const configuredAuthorization = env.SENKU_PROVIDER_AUTHORIZATION;
-  const openRouterApiKey = env.OPENROUTER_API_KEY?.trim();
-  const authorizationHeader = configuredAuthorization !== undefined
-    ? configuredAuthorization.trim()
-    : openRouterApiKey ? `Bearer ${openRouterApiKey}` : undefined;
-  const requestUrl = resolveSecureRequestUrl(configuredRequestUrl);
+  const configuredKey = env.OPENROUTER_API_KEY;
+  const openRouterApiKey = configuredKey?.trim();
+  const authorizationHeader = openRouterApiKey ? `Bearer ${openRouterApiKey}` : undefined;
   const configuredModel = env.JEV_MODEL;
   const timeoutValue = env.SENKU_PROVIDER_TIMEOUT_MS?.trim();
   const timeoutMs = timeoutValue ? Number(timeoutValue) : DEFAULT_PROVIDER_TIMEOUT_MS;
-  if (!requestUrl || !authorizationHeader
+  if (!authorizationHeader || /[\r\n]/.test(configuredKey ?? "")
     || new TextEncoder().encode(authorizationHeader).byteLength > MAX_AUTHORIZATION_HEADER_BYTES
-    || /[\r\n]/.test(authorizationHeader)
     || (configuredModel !== undefined && !ALLOWED_JEV_MODELS.includes(configuredModel as typeof ALLOWED_JEV_MODELS[number]))
     || !Number.isInteger(timeoutMs) || timeoutMs < MIN_PROVIDER_TIMEOUT_MS || timeoutMs > MAX_PROVIDER_TIMEOUT_MS) {
     return { ok: false };
@@ -117,20 +111,8 @@ export function resolveProviderConfig(env: Environment): ProviderConfig {
   if (!authorizationHeaderValue) return { ok: false };
   return {
     ok: true,
-    requestUrl,
     authorizationHeader: authorizationHeaderValue,
     model: configuredModel ?? DEFAULT_JEV_MODEL,
     timeoutMs,
   };
-}
-
-function resolveSecureRequestUrl(value: string | undefined): string | undefined {
-  if (!value || new TextEncoder().encode(value).byteLength > MAX_PROVIDER_URL_BYTES) return undefined;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return undefined;
-    return url.toString();
-  } catch {
-    return undefined;
-  }
 }

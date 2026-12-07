@@ -81,7 +81,7 @@ function collectRefs(value: unknown, output: string[] = []): string[] {
         expect(components.schemas).toHaveProperty(name);
       }
       expect(JSON.stringify(document)).not.toContain("Does this run record warrant human follow-up now?");
-      expect(JSON.stringify(document)).not.toMatch(/SENKU_(?:KASEKI|SOYUZ|RUSTY_FOSSIL)_API_TOKEN|SENKU_PROVIDER_AUTHORIZATION/);
+      expect(JSON.stringify(document)).not.toMatch(/SENKU_(?:KASEKI|SOYUZ|RUSTY_FOSSIL)_API_TOKEN|OPENROUTER_API_KEY/);
       expect(JSON.stringify(paths)).not.toMatch(/mcp/i);
     }
   });

@@ -12,7 +12,7 @@ The correlation ID and deadline are headers on the protected Senku API. They are
 
 ## Provider retry and errors
 
-Provider requests use the fixed deployment-configured HTTPS endpoint and an allowlisted model. Senku makes at most two provider attempts for one profile evaluation:
+Senku calls the fixed OpenRouter Decisions endpoint (`https://openrouter.ai/api/alpha/decisions`) with an allowlisted model and Bearer auth from its Worker-only `OPENROUTER_API_KEY`. Redirects are not followed. The former provider URL and explicit authorization overrides are ignored; there is no alternate route. Use the existing approved Senku key and keep it out of calling services. Senku makes at most two provider attempts for one profile evaluation:
 
 - The first `429` response is retried once only when `Retry-After` parses as a bounded value of at most two seconds and enough provider deadline remains for the wait plus at least one second of provider time.
 - Transport failures, timeouts, `408`, `425`, `5xx`, malformed responses, and all other statuses are not retried internally.
@@ -37,13 +37,13 @@ Rotate without a lock-step deployment: configure a distinct next token on Senku,
 
 ## Readiness and telemetry
 
-`/healthz` checks that the Worker responds. `/readyz` checks machine-token structure and distinctness, `SENKU_PROVIDER_REQUEST_URL`, provider authorization (explicit `SENKU_PROVIDER_AUTHORIZATION` or a Bearer header derived from `OPENROUTER_API_KEY`), `JEV_MODEL`, `SENKU_PROVIDER_TIMEOUT_MS`, rate-limit bindings, and timeout syntax. It does not call the provider or validate `SENKU_PUBLIC_BASE_URL`. UTCP manual generation requires that trusted origin separately; this keeps discovery URL configuration from determining whether evaluation is ready.
+`/healthz` checks that the Worker responds. `/readyz` checks machine-token structure and distinctness, the `OPENROUTER_API_KEY` binding, `JEV_MODEL`, `SENKU_PROVIDER_TIMEOUT_MS`, rate-limit bindings, and timeout syntax. It does not call the provider or validate `SENKU_PUBLIC_BASE_URL`. UTCP manual generation requires that trusted origin separately; this keeps discovery URL configuration from determining whether evaluation is ready.
 
 Worker logs use `head_sampling_rate: 1.0`; traces use `head_sampling_rate: 0.01`. Logs contain operational metadata such as identity, profile, model, request/correlation IDs, status, timings, usage, and attempt counts, not prompts, evidence, answers, credentials, or provider bodies. Review account log-retention and ingestion limits before relying on ongoing full log capture. Trace sampling remains independent of log sampling. See Cloudflare's [Workers Logs guidance](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
 
 ## Provider canary
 
-`.github/workflows/provider-canary.yml` is scheduled daily at 03:17 UTC and can also be dispatched manually. It runs only when repository variable `SENKU_CANARY_ENABLED` and `SENKU_CANARY_BUDGET_CAPPED` are both `true`, requires `SENKU_CANARY_EXPECTED_MODEL`, and uses the provider request URL and authorization from the dedicated `SENKU_CANARY_PROVIDER_REQUEST_URL` and `SENKU_CANARY_PROVIDER_AUTHORIZATION` secrets. `SENKU_CANARY_MODEL` may select one of the allowlisted models; otherwise it uses the default alias. The smoke test makes one synthetic provider request and fails if the resolved model differs from the expected value.
+`.github/workflows/provider-canary.yml` is scheduled daily at 03:17 UTC and can also be dispatched manually. It runs only when repository variable `SENKU_CANARY_ENABLED` and `SENKU_CANARY_BUDGET_CAPPED` are both `true`, and requires `SENKU_CANARY_EXPECTED_MODEL`. For compatibility it continues to use the existing dedicated CI canary credentials. The opt-in smoke harness only accepts the CI Bearer credential when `SENKU_CANARY_PROVIDER_REQUEST_URL` exactly matches the direct Decisions endpoint above. Any other route fails before sending a request. The URL is a compatibility check, not a destination override. Confirm the separate, budget-capped OpenRouter credential in `SENKU_CANARY_PROVIDER_AUTHORIZATION` before enabling the workflow; do not copy the production Worker key into CI. An approved local smoke run can instead supply its dedicated key as `OPENROUTER_API_KEY`. `SENKU_CANARY_MODEL` may select one of the allowlisted models; otherwise it uses the default alias. The smoke test makes one synthetic provider request and fails if the resolved model differs from the expected value.
 
 The workflow gate records an operator attestation; it does not inspect or enforce an OpenRouter spending cap. Confirm a provider-side cap for the dedicated canary credential before setting the gate variables or dispatching the workflow. The normal mocked CI suite never calls the live provider.
 
