@@ -43,7 +43,6 @@ const harness = createTestHarness({
     {
       configPath: "./wrangler.jsonc",
       secrets: {
-        SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
         OPENROUTER_API_KEY,
         SENKU_SOYUZ_API_TOKEN: SOYUZ_MACHINE_TOKEN,
         SENKU_KASEKI_API_TOKEN: KASEKI_MACHINE_TOKEN,

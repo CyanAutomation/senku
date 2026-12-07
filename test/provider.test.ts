@@ -10,8 +10,7 @@ import { createOpenRouterSimulator } from "./helpers/openrouter-simulator";
 const request = kasekiRequest as unknown as DecisionRequest;
 const config: ProviderConfig & { ok: true } = {
   ok: true,
-  requestUrl: "https://provider.example.invalid/api/v1/decisions",
-  authorizationHeader: "TestCredential test-provider-credential",
+  authorizationHeader: "Bearer test-provider-credential",
   model: "~typesafe/jev-latest",
   timeoutMs: 1_000,
 };
@@ -71,14 +70,14 @@ async function expectProviderError(
 }
 
 describe("OpenRouter provider", () => {
-  it("sends one configured provider request and normalizes validated answers", async () => {
+  it("sends one direct OpenRouter Decisions request and normalizes validated answers", async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(providerBody()));
     const result = await requestOpenRouterDecision(request, config, fetcher);
     const call = fetcher.mock.calls[0];
-    expect(String(call[0])).toBe("https://provider.example.invalid/api/v1/decisions");
+    expect(String(call[0])).toBe("https://openrouter.ai/api/alpha/decisions");
     expect(call[1]?.method).toBe("POST");
     expect(call[1]?.redirect).toBe("manual");
-    expect(new Headers(call[1]?.headers).get("authorization")).toBe("TestCredential test-provider-credential");
+    expect(new Headers(call[1]?.headers).get("authorization")).toBe("Bearer test-provider-credential");
     const sent = JSON.parse(String(call[1]?.body));
     expect(sent.model).toBe("~typesafe/jev-latest");
     expect(sent.state).toEqual(request.state);
@@ -260,54 +259,43 @@ describe("OpenRouter provider", () => {
     expect(simulator.callCount).toBe(1);
   });
 
-  it("requires a secure configured provider origin and opaque authorization value", () => {
-    const base = {
-      SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-      SENKU_PROVIDER_AUTHORIZATION: "TestCredential test-provider-credential",
-    };
-    expect(resolveProviderConfig(base)).toMatchObject({
-      ok: true,
-      requestUrl: "https://provider.example.invalid/api/v1/decisions",
-      authorizationHeader: "TestCredential test-provider-credential",
-    });
-    for (const SENKU_PROVIDER_REQUEST_URL of [
-      "http://provider.example.invalid/api/v1",
-      "https://provider.example.invalid/api/v1?debug=true",
-      "https://provider.example.invalid/api/v1#fragment",
-      "not-a-url",
-    ]) {
-      expect(resolveProviderConfig({ ...base, SENKU_PROVIDER_REQUEST_URL })).toEqual({ ok: false });
-    }
-    expect(resolveProviderConfig({ ...base, SENKU_PROVIDER_AUTHORIZATION: "" })).toEqual({ ok: false });
-  });
-
-  it("uses the existing OpenRouter secret as Bearer authorization when no override is configured", () => {
-    const base = {
-      SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-    };
-
-    expect(resolveProviderConfig({ ...base, OPENROUTER_API_KEY: "synthetic-openrouter-key" })).toMatchObject({
+  it("uses the OpenRouter key and rejects missing or malformed credentials", () => {
+    expect(resolveProviderConfig({ OPENROUTER_API_KEY: " synthetic-openrouter-key " })).toMatchObject({
       ok: true,
       authorizationHeader: "Bearer synthetic-openrouter-key",
     });
-    expect(resolveProviderConfig({ ...base, OPENROUTER_API_KEY: "" })).toEqual({ ok: false });
-    expect(resolveProviderConfig({
-      ...base,
-      OPENROUTER_API_KEY: "synthetic-openrouter-key",
-      SENKU_PROVIDER_AUTHORIZATION: "TestCredential explicit-override",
-    })).toMatchObject({ ok: true, authorizationHeader: "TestCredential explicit-override" });
-    expect(resolveProviderConfig({
-      ...base,
-      OPENROUTER_API_KEY: "synthetic-openrouter-key",
-      SENKU_PROVIDER_AUTHORIZATION: "",
-    })).toEqual({ ok: false });
+    for (const OPENROUTER_API_KEY of [undefined, "", " ", "bad\r\nkey", "bad\nkey", "x".repeat(4096)]) {
+      expect(resolveProviderConfig({ OPENROUTER_API_KEY })).toEqual({ ok: false });
+    }
+    const legacy = {
+      SENKU_PROVIDER_REQUEST_URL: "https://other.example.test/decisions",
+      SENKU_PROVIDER_AUTHORIZATION: "Bearer wrong-key",
+      OPENROUTER_API_KEY: undefined,
+    };
+    expect(resolveProviderConfig(legacy)).toEqual({ ok: false });
+    expect(resolveProviderConfig({ ...legacy, OPENROUTER_API_KEY: "synthetic-openrouter-key" })).toEqual({
+      ok: true,
+      authorizationHeader: "Bearer synthetic-openrouter-key",
+      timeoutMs: 15_000,
+      model: DEFAULT_JEV_MODEL,
+    });
+  });
+
+  it("does not forward provider credentials when OpenRouter returns a redirect", async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, {
+      status: 307,
+      headers: { location: "https://other.example.test/decisions" },
+    }));
+    await expectProviderError(requestOpenRouterDecision(request, config, fetcher), "PROVIDER_UNAVAILABLE", false, "provider_http_error", 307);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe("https://openrouter.ai/api/alpha/decisions");
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe("manual");
   });
 
   it("constrains configuration to the exact selected model alias", () => {
     expect(DEFAULT_JEV_MODEL).toBe("~typesafe/jev-latest");
     const base = {
-      SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-      SENKU_PROVIDER_AUTHORIZATION: "TestCredential test-provider-credential",
+      OPENROUTER_API_KEY: "test-provider-credential",
     };
     expect(resolveProviderConfig(base)).toMatchObject({ ok: true, model: DEFAULT_JEV_MODEL });
     expect(resolveProviderConfig({ ...base, JEV_MODEL: DEFAULT_JEV_MODEL })).toMatchObject({ ok: true, model: DEFAULT_JEV_MODEL });

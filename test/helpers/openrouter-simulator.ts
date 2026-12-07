@@ -20,7 +20,7 @@ export interface SimulatedOpenRouterCall {
   body: unknown;
 }
 
-const PROVIDER_URL = "https://provider.example.invalid/api/v1/decisions";
+const PROVIDER_URL = "https://openrouter.ai/api/alpha/decisions";
 
 function abortError(signal: AbortSignal): unknown {
   return signal.reason ?? new Error("simulated_request_aborted");
