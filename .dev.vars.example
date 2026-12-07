@@ -1,3 +1,4 @@
+SENKU_PROVIDER_REQUEST_URL=
 OPENROUTER_API_KEY=replace-with-local-openrouter-api-key
 SENKU_KASEKI_API_TOKEN=replace-with-a-long-random-local-token
 SENKU_SOYUZ_API_TOKEN=replace-with-a-different-long-random-local-token
