@@ -36,21 +36,27 @@ async function constantTimeTokenMatch(candidate: string, expected: string): Prom
   return mismatch === 0;
 }
 
-export function areMachineTokenCredentialsDistinct(
-  env: Environment,
-): env is Environment {
+export type MachineTokenReadiness = "ready" | "invalid" | "not_distinct";
+
+export function machineTokenReadiness(env: Environment): MachineTokenReadiness {
   const configured: string[] = [];
   for (const clientId of Object.keys(CLIENT_ACCESS) as ClientIdentity[]) {
     const access = CLIENT_ACCESS[clientId];
     const current = tokenFromEnvironment(env, access.tokenEnv);
     const next = tokenFromEnvironment(env, access.nextTokenEnv);
-    if (access.required && !isMachineTokenConfigValid(current)) return false;
-    if (current !== undefined && !isMachineTokenConfigValid(current)) return false;
-    if (next !== undefined && (!isMachineTokenConfigValid(next) || !isMachineTokenConfigValid(current))) return false;
+    if (access.required && !isMachineTokenConfigValid(current)) return "invalid";
+    if (current !== undefined && !isMachineTokenConfigValid(current)) return "invalid";
+    if (next !== undefined && (!isMachineTokenConfigValid(next) || !isMachineTokenConfigValid(current))) return "invalid";
     if (isMachineTokenConfigValid(current)) configured.push(current);
     if (isMachineTokenConfigValid(next)) configured.push(next);
   }
-  return new Set(configured).size === configured.length;
+  return new Set(configured).size === configured.length ? "ready" : "not_distinct";
+}
+
+export function areMachineTokenCredentialsDistinct(
+  env: Environment,
+): env is Environment {
+  return machineTokenReadiness(env) === "ready";
 }
 
 function configuredTokens(env: Environment): Array<{ clientId: ClientIdentity; token: string }> {

@@ -4,6 +4,8 @@ export {
   MAX_PROVIDER_TIMEOUT_MS,
   MIN_PROVIDER_TIMEOUT_MS,
   ProviderError,
+  providerConfigurationIsValid,
+  providerTimeoutMs,
   resolveProviderConfig,
 } from "./config";
 export type {

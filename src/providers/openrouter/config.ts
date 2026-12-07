@@ -89,29 +89,46 @@ export type ProviderConfig =
   | { ok: true; authorizationHeader: string; model: string; timeoutMs: number }
   | { ok: false };
 
-export function resolveProviderConfig(env: Environment): ProviderConfig {
+function resolveProviderAuthorizationHeader(env: Environment): string | undefined {
   const configuredKey = env.OPENROUTER_API_KEY;
   const openRouterApiKey = configuredKey?.trim();
-  const authorizationHeader = openRouterApiKey ? `Bearer ${openRouterApiKey}` : undefined;
+  if (!openRouterApiKey || /[\r\n]/.test(configuredKey ?? "")) return undefined;
+  const authorizationHeader = `Bearer ${openRouterApiKey}`;
+  if (new TextEncoder().encode(authorizationHeader).byteLength > MAX_AUTHORIZATION_HEADER_BYTES) return undefined;
+  try {
+    return new Headers({ authorization: authorizationHeader }).get("authorization") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function providerConfigurationIsValid(env: Environment): boolean {
   const configuredModel = env.JEV_MODEL;
+  return Boolean(resolveProviderAuthorizationHeader(env))
+    && (configuredModel === undefined
+      || ALLOWED_JEV_MODELS.includes(configuredModel as typeof ALLOWED_JEV_MODELS[number]));
+}
+
+export function providerTimeoutMs(env: Environment): number | undefined {
   const timeoutValue = env.SENKU_PROVIDER_TIMEOUT_MS?.trim();
   const timeoutMs = timeoutValue ? Number(timeoutValue) : DEFAULT_PROVIDER_TIMEOUT_MS;
-  if (!authorizationHeader || /[\r\n]/.test(configuredKey ?? "")
-    || new TextEncoder().encode(authorizationHeader).byteLength > MAX_AUTHORIZATION_HEADER_BYTES
+  return Number.isInteger(timeoutMs) && timeoutMs >= MIN_PROVIDER_TIMEOUT_MS && timeoutMs <= MAX_PROVIDER_TIMEOUT_MS
+    ? timeoutMs
+    : undefined;
+}
+
+export function resolveProviderConfig(env: Environment): ProviderConfig {
+  const authorizationHeader = resolveProviderAuthorizationHeader(env);
+  const configuredModel = env.JEV_MODEL;
+  const timeoutMs = providerTimeoutMs(env);
+  if (!authorizationHeader
     || (configuredModel !== undefined && !ALLOWED_JEV_MODELS.includes(configuredModel as typeof ALLOWED_JEV_MODELS[number]))
-    || !Number.isInteger(timeoutMs) || timeoutMs < MIN_PROVIDER_TIMEOUT_MS || timeoutMs > MAX_PROVIDER_TIMEOUT_MS) {
+    || timeoutMs === undefined) {
     return { ok: false };
   }
-  let authorizationHeaderValue: string;
-  try {
-    authorizationHeaderValue = new Headers({ authorization: authorizationHeader }).get("authorization") ?? "";
-  } catch {
-    return { ok: false };
-  }
-  if (!authorizationHeaderValue) return { ok: false };
   return {
     ok: true,
-    authorizationHeader: authorizationHeaderValue,
+    authorizationHeader,
     model: configuredModel ?? DEFAULT_JEV_MODEL,
     timeoutMs,
   };
