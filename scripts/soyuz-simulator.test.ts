@@ -9,7 +9,7 @@ import soyuzSimulatorWorker from "../test/soyuz-simulator/worker.ts";
 const SOYUZ_USER_TOKEN = "soyuz-simulator-user-token-0000000000000000";
 const SOYUZ_MACHINE_TOKEN = "soyuz-simulator-machine-token-0000000000000000";
 const KASEKI_MACHINE_TOKEN = "kaseki-simulator-machine-token-0000000000000000";
-const PROVIDER_AUTHORIZATION = "TestCredential synthetic-provider-value";
+const OPENROUTER_API_KEY = "synthetic-openrouter-api-key";
 const TASK_MARKER = "SYNTHETIC_SOYUZ_TASK_PROMPT_MUST_STAY_IN_SOYUZ";
 const SOURCE_RUN_ID = "11111111-1111-4111-8111-111111111111";
 const RETRY_RUN_ID = "22222222-2222-4222-8222-222222222222";
@@ -44,7 +44,7 @@ const harness = createTestHarness({
       configPath: "./wrangler.jsonc",
       secrets: {
         SENKU_PROVIDER_REQUEST_URL: "https://provider.example.invalid/api/v1/decisions",
-        SENKU_PROVIDER_AUTHORIZATION: PROVIDER_AUTHORIZATION,
+        OPENROUTER_API_KEY,
         SENKU_SOYUZ_API_TOKEN: SOYUZ_MACHINE_TOKEN,
         SENKU_KASEKI_API_TOKEN: KASEKI_MACHINE_TOKEN,
       },
@@ -130,7 +130,7 @@ test("simulates Soyuz dashboard decisions over a real Senku Worker Service Bindi
       assert.equal((state.canonicalRun as Record<string, unknown>).status, "completed");
       const expectedSummary = scenario.runId === INVALID_EXIT_CODE_RUN_ID
         ? "The exit code is malformed in this retained record."
-        : "The retry passed validation.";
+        : "Synthetic Testacoda outcome: validation passed.";
       assert.equal((state.kasekiAgentOutput as Record<string, unknown>).summary, expectedSummary);
       if (scenario.runId === INVALID_EXIT_CODE_RUN_ID) {
         assert.equal((state.canonicalRun as Record<string, unknown>).exitCode, null);
@@ -145,7 +145,47 @@ test("simulates Soyuz dashboard decisions over a real Senku Worker Service Bindi
   assert.equal(openRouter.pendingScenarioCount, 0);
   const logs = harness.getLogs();
   assert.equal(JSON.stringify(logs).includes(SOYUZ_MACHINE_TOKEN), false, "machine credentials stay out of Worker logs");
+  assert.equal(JSON.stringify(logs).includes(OPENROUTER_API_KEY), false, "provider credentials stay out of Worker logs");
   assert.equal(JSON.stringify(logs).includes(TASK_MARKER), false, "raw task prompts stay out of Worker logs");
+});
+
+test("keeps a contradictory retry assessment advisory to the synthetic Testacoda outcome", async () => {
+  openRouter.reset({
+    kind: "response",
+    body: async (requestBody) => (await providerResponse(requestBody as DecisionRequest, { choice: "not_recovered" })).text(),
+  });
+  const soyuz = harness.getWorker("soyuz-simulator");
+  const input = dashboardRequest("run_retry_review_v1", RETRY_RUN_ID);
+  const response = await soyuz.fetch(input.url, input.init);
+  const body = await response.json() as {
+    data?: { model?: string; answers?: Record<string, Record<string, unknown>> };
+  };
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(Object.keys(body).sort(), ["data"]);
+  assert.deepEqual(Object.keys(body.data ?? {}).sort(), ["answers", "model"]);
+  assert.equal(body.data?.answers?.recovery?.choice, "not_recovered");
+
+  const providerRequest = openRouter.requests[0]?.body as SimulatedProviderRequest | undefined;
+  assert.ok(providerRequest);
+  const state = JSON.parse(String(providerRequest.state)) as Record<string, unknown>;
+  const comparison = state.retryComparison as Record<string, Record<string, unknown>>;
+  assert.equal(comparison.retry.status, "completed");
+  assert.equal(comparison.retry.exitCode, 0);
+  assert.equal(comparison.retry.summary, "Synthetic Testacoda outcome: validation passed.");
+  assert.equal(JSON.stringify(providerRequest).includes(TASK_MARKER), false);
+  assert.equal(/publication|authorize/i.test(JSON.stringify(body)), false);
+  assert.equal(Object.hasOwn(body, "status"), false);
+
+  openRouter.enqueue(successfulProviderScenario());
+  const repeated = await soyuz.fetch(input.url, input.init);
+  assert.equal(repeated.status, 200);
+  const repeatedProviderRequest = openRouter.requests[1]?.body as SimulatedProviderRequest | undefined;
+  assert.ok(repeatedProviderRequest);
+  const repeatedState = JSON.parse(String(repeatedProviderRequest.state)) as Record<string, unknown>;
+  assert.deepEqual(repeatedState.retryComparison, comparison, "an advisory answer leaves the deterministic Testacoda outcome unchanged");
+  assert.equal(openRouter.callCount, 2);
+  assert.equal(openRouter.pendingScenarioCount, 0);
 });
 
 test("rejects the literal undefined bearer value when the dashboard token is absent", async () => {
@@ -173,7 +213,7 @@ test("keeps Soyuz dashboard and Senku provider failures bounded and private", as
     body: "synthetic private provider detail",
   });
   const soyuz = harness.getWorker("soyuz-simulator");
-  const input = dashboardRequest("run_operations_triage_v1", SOURCE_RUN_ID);
+  const input = dashboardRequest("run_retry_review_v1", RETRY_RUN_ID);
   const response = await soyuz.fetch(input.url, input.init);
   const body = await response.text();
 
@@ -191,6 +231,19 @@ test("keeps Soyuz dashboard and Senku provider failures bounded and private", as
   assert.equal(recovered.status, 200, "a new evaluation succeeds after the provider recovers");
   assert.ok(recoveredBody.data?.answers);
   assert.equal(openRouter.callCount, 2, "recovery is a caller initiated request, not a hidden provider retry");
+  assert.equal(openRouter.pendingScenarioCount, 0);
+
+  openRouter.enqueue({
+    kind: "response",
+    body: async (requestBody) => (await providerResponse(requestBody as DecisionRequest, { invalid: true })).text(),
+  });
+  const invalid = await soyuz.fetch(input.url, input.init);
+  const invalidBody = await invalid.text();
+  assert.equal(invalid.status, 502);
+  assert.match(invalidBody, /JEV_RESPONSE_INVALID/);
+  assert.equal(invalidBody.includes(SOYUZ_MACHINE_TOKEN), false);
+  assert.equal(invalidBody.includes("Synthetic Testacoda outcome"), false);
+  assert.equal(openRouter.callCount, 3, "invalid provider output consumes one bounded evaluation attempt");
   assert.equal(openRouter.pendingScenarioCount, 0);
 });
 

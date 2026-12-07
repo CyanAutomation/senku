@@ -118,7 +118,7 @@ const runs = new Map<string, RetainedRun>([
     completed_at: "2026-11-08T12:05:10.000Z",
     last_heartbeat_at: "2026-11-08T12:05:09.000Z",
     exit_code: 0,
-    result_json: JSON.stringify({ summary: "The retry passed validation.", changedFileCount: 3 }),
+    result_json: JSON.stringify({ summary: "Synthetic Testacoda outcome: validation passed.", changedFileCount: 3 }),
     retry_of: SOURCE_RUN_ID,
     origin_type: "dashboard",
     origin_id: "synthetic-dashboard-user",
