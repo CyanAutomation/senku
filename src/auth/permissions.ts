@@ -1,6 +1,7 @@
 import type { ProfileOwner } from "../contracts/profiles";
 
 export type ClientIdentity = "kaseki" | "soyuz" | "rusty_fossil";
+export type ReadinessMode = "legacy" | "soyuz_rpc_pilot";
 export type ProfileId =
   | "run_operations_triage_v1"
   | "kaseki_output_review_v1"
@@ -45,6 +46,17 @@ export const CLIENT_ACCESS = {
   required: boolean;
   allowedProfiles: readonly ProfileId[];
 }>;
+
+/** Fixture-only entrypoint role; production routing remains bearer-authenticated until IAM is verified. */
+export const SOYUZ_RPC_ROLE = {
+  entrypoint: "SoyuzRoleEntrypoint",
+  clientIdentity: "soyuz",
+  allowedProfiles: CLIENT_ACCESS.soyuz.allowedProfiles,
+} as const;
+
+export function requiresTokenForReadiness(clientId: ClientIdentity, mode: ReadinessMode = "legacy"): boolean {
+  return CLIENT_ACCESS[clientId].required && !(mode === "soyuz_rpc_pilot" && clientId === "soyuz");
+}
 
 const permissionsByProfile = {} as Record<ProfileId, ClientIdentity[]>;
 for (const clientId of Object.keys(CLIENT_ACCESS) as ClientIdentity[]) {

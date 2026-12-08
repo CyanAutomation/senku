@@ -1,5 +1,5 @@
 import type { Environment } from "../contracts/decisions";
-import { CLIENT_ACCESS, type ClientIdentity } from "./permissions";
+import { CLIENT_ACCESS, requiresTokenForReadiness, type ClientIdentity, type ReadinessMode } from "./permissions";
 
 export type AuthenticationResult =
   | { authenticated: true; clientId: ClientIdentity }
@@ -38,13 +38,13 @@ async function constantTimeTokenMatch(candidate: string, expected: string): Prom
 
 export type MachineTokenReadiness = "ready" | "invalid" | "not_distinct";
 
-export function machineTokenReadiness(env: Environment): MachineTokenReadiness {
+export function machineTokenReadiness(env: Environment, mode: ReadinessMode = "legacy"): MachineTokenReadiness {
   const configured: string[] = [];
   for (const clientId of Object.keys(CLIENT_ACCESS) as ClientIdentity[]) {
     const access = CLIENT_ACCESS[clientId];
     const current = tokenFromEnvironment(env, access.tokenEnv);
     const next = tokenFromEnvironment(env, access.nextTokenEnv);
-    if (access.required && !isMachineTokenConfigValid(current)) return "invalid";
+    if (requiresTokenForReadiness(clientId, mode) && !isMachineTokenConfigValid(current)) return "invalid";
     if (current !== undefined && !isMachineTokenConfigValid(current)) return "invalid";
     if (next !== undefined && (!isMachineTokenConfigValid(next) || !isMachineTokenConfigValid(current))) return "invalid";
     if (isMachineTokenConfigValid(current)) configured.push(current);
@@ -55,8 +55,9 @@ export function machineTokenReadiness(env: Environment): MachineTokenReadiness {
 
 export function areMachineTokenCredentialsDistinct(
   env: Environment,
+  mode: ReadinessMode = "legacy",
 ): env is Environment {
-  return machineTokenReadiness(env) === "ready";
+  return machineTokenReadiness(env, mode) === "ready";
 }
 
 function configuredTokens(env: Environment): Array<{ clientId: ClientIdentity; token: string }> {
@@ -72,8 +73,9 @@ function configuredTokens(env: Environment): Array<{ clientId: ClientIdentity; t
 export async function authenticateBearer(
   authorization: string | null,
   env: Environment,
+  readinessMode: ReadinessMode = "legacy",
 ): Promise<AuthenticationResult> {
-  if (!areMachineTokenCredentialsDistinct(env)) {
+  if (!areMachineTokenCredentialsDistinct(env, readinessMode)) {
     return { authenticated: false, reason: "not_configured" };
   }
   if (!authorization) return { authenticated: false, reason: "invalid_credentials" };

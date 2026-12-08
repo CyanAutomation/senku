@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { areMachineTokenCredentialsDistinct, authenticateBearer, isMachineTokenConfigValid } from "../src/auth/bearer";
 import {
   canEvaluateProfile,
+  CLIENT_ACCESS,
   PROFILE_CLIENT_PERMISSIONS,
+  SOYUZ_RPC_ROLE,
 } from "../src/auth/permissions";
 import { ProfileEngineError } from "../src/contracts/profiles";
 import { DecisionProfileRegistry, profileRegistry } from "../src/decisions/profile-registry";
@@ -55,9 +57,41 @@ describe("machine bearer configuration", () => {
       SENKU_KASEKI_API_TOKEN_NEXT: "short",
     })).toBe(false);
   });
+
+  it("keeps other caller tokens and profile permissions active in the isolated pilot mode", async () => {
+    const rustyToken = "senku-rusty-fossil-machine-token-0123456789";
+    const env = {
+      SENKU_KASEKI_API_TOKEN: validToken,
+      SENKU_RUSTY_FOSSIL_API_TOKEN: rustyToken,
+    };
+
+    expect(await authenticateBearer(`Bearer ${validToken}`, env, "soyuz_rpc_pilot"))
+      .toEqual({ authenticated: true, clientId: "kaseki" });
+    expect(await authenticateBearer(`Bearer ${rustyToken}`, env, "soyuz_rpc_pilot"))
+      .toEqual({ authenticated: true, clientId: "rusty_fossil" });
+    expect(await authenticateBearer(`Bearer ${validSoyuzToken}`, env, "soyuz_rpc_pilot"))
+      .toEqual({ authenticated: false, reason: "invalid_credentials" });
+    expect(canEvaluateProfile("run_retry_review_v1", "kaseki")).toBe(false);
+    expect(canEvaluateProfile("task_admission_v1", "rusty_fossil")).toBe(true);
+  });
 });
 
 describe("client permissions and registry", () => {
+  it("brands the Soyuz RPC role from the server-owned identity and exact four-profile allowlist", () => {
+    expect(SOYUZ_RPC_ROLE).toEqual({
+      entrypoint: "SoyuzRoleEntrypoint",
+      clientIdentity: "soyuz",
+      allowedProfiles: [
+        "run_operations_triage_v1",
+        "kaseki_output_review_v1",
+        "kaseki_output_review_v2",
+        "run_retry_review_v1",
+      ],
+    });
+    expect(canEvaluateProfile("task_admission_v1", SOYUZ_RPC_ROLE.clientIdentity)).toBe(false);
+    expect(CLIENT_ACCESS.soyuz.required).toBe(true);
+  });
+
   it("scopes every server-owned profile to its registered owner", () => {
     for (const id of ["run_operations_triage_v1", "kaseki_output_review_v1", "kaseki_output_review_v2"] as const) {
       expect(canEvaluateProfile(id, "soyuz")).toBe(true);

@@ -1,5 +1,5 @@
 import { authenticateBearer, machineTokenReadiness, type AuthenticationResult } from "./auth/bearer";
-import { canEvaluateProfile, type ClientIdentity } from "./auth/permissions";
+import { canEvaluateProfile, type ClientIdentity, type ReadinessMode } from "./auth/permissions";
 import { ApiError, errorResponse } from "./api/errors";
 import { apiDocsRedirectResponse, apiDocsResponse } from "./api/docs";
 import { serializeOpenApiDocument } from "./api/openapi";
@@ -30,6 +30,8 @@ export interface WorkerDependencies {
   /** Trusted internal identity seam for future server-side callers; never populated from request data. */
   resolveIdentity?: (request: Request, env: Environment) => Promise<AuthenticationResult>;
   providerCircuitBreaker?: BestEffortCircuitBreaker;
+  /** Explicit test seam; the deployed default always uses strict legacy readiness. */
+  readinessMode?: ReadinessMode;
 }
 
 function jsonResponse(value: unknown, status = 200): Response {
@@ -62,9 +64,9 @@ type ReadinessFailureCode =
   | "readyz_limiter_binding_invalid"
   | "readyz_provider_timeout_invalid";
 
-function readinessFailureCodes(env: Environment): ReadinessFailureCode[] {
+function readinessFailureCodes(env: Environment, mode: ReadinessMode): ReadinessFailureCode[] {
   const failures: ReadinessFailureCode[] = [];
-  const tokenReadiness = machineTokenReadiness(env);
+  const tokenReadiness = machineTokenReadiness(env, mode);
   if (tokenReadiness === "invalid") failures.push("readyz_machine_token_invalid");
   if (tokenReadiness === "not_distinct") failures.push("readyz_machine_tokens_not_distinct");
   if (!providerConfigurationIsValid(env)) failures.push("readyz_provider_configuration_invalid");
@@ -252,6 +254,7 @@ interface WorkerRuntime {
   serializeManual: typeof serializeUtcpManual;
   resolveIdentity: (request: Request, env: Environment) => Promise<AuthenticationResult>;
   providerCircuitBreaker: BestEffortCircuitBreaker;
+  readinessMode: ReadinessMode;
 }
 
 interface RequestContext extends WorkerRuntime {
@@ -268,11 +271,18 @@ function methodNotAllowed(id: string, expectedMethod: string): Response {
   return response;
 }
 
-function healthRouteResponse(path: string, request: Request, env: Environment, id: string, logger: Logger): Response | null {
+function healthRouteResponse(
+  path: string,
+  request: Request,
+  env: Environment,
+  id: string,
+  logger: Logger,
+  readinessMode: ReadinessMode,
+): Response | null {
   if (path !== "/healthz" && path !== "/readyz") return null;
   if (request.method !== "GET") return methodNotAllowed(id, "GET");
   if (path === "/healthz") return jsonResponse({ status: "ok" });
-  const failures = readinessFailureCodes(env);
+  const failures = readinessFailureCodes(env, readinessMode);
   for (const code of failures) safeLog(logger, { code });
   const isReady = failures.length === 0;
   return jsonResponse({ status: isReady ? "ready" : "not_ready" }, isReady ? 200 : 503);
@@ -540,13 +550,15 @@ async function handleProtectedRoute(context: RequestContext, route: ProtectedRou
 export function createWorker(dependencies: WorkerDependencies = {}): {
   fetch(request: Request, env: Environment): Promise<Response>;
 } {
+  const readinessMode = dependencies.readinessMode ?? "legacy";
   const runtime: WorkerRuntime = {
     fetchImpl: dependencies.fetchImpl ?? fetch,
     logger: dependencies.logger ?? consoleLogger,
     serializeManual: dependencies.serializeUtcpManual ?? serializeUtcpManual,
     resolveIdentity: dependencies.resolveIdentity
-      ?? ((request, env) => authenticateBearer(request.headers.get("authorization"), env)),
+      ?? ((request, env) => authenticateBearer(request.headers.get("authorization"), env, readinessMode)),
     providerCircuitBreaker: dependencies.providerCircuitBreaker ?? new BestEffortCircuitBreaker(),
+    readinessMode,
   };
 
   return {
@@ -558,7 +570,7 @@ export function createWorker(dependencies: WorkerDependencies = {}): {
         if (request.method !== "GET") return methodNotAllowed(id, "GET");
         return path === "/docs" ? apiDocsRedirectResponse() : apiDocsResponse();
       }
-      const healthResponse = healthRouteResponse(path, request, env, id, runtime.logger);
+      const healthResponse = healthRouteResponse(path, request, env, id, runtime.logger, runtime.readinessMode);
       if (healthResponse) return healthResponse;
 
       const route = matchProtectedRoute(path);

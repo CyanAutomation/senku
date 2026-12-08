@@ -4,6 +4,11 @@
   "main": "./worker.ts",
   "compatibility_date": "2026-11-08",
   "services": [
-    { "binding": "SENKU", "service": "senku" }
+    { "binding": "SENKU", "service": "senku" },
+    {
+      "binding": "SENKU_RPC",
+      "service": "senku-soyuz-rpc-fixture",
+      "entrypoint": "SoyuzRoleEntrypoint"
+    }
   ]
 }

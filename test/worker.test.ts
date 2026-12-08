@@ -5,6 +5,61 @@ import { makeTestEnvironment } from "./helpers/environment";
 const env = makeTestEnvironment("worker");
 
 describe("Worker routes", () => {
+  it("keeps the Soyuz identity's per-caller quota on the trusted role path", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const limit = vi.fn(async ({ key }: { key: string }) => ({ success: key !== "client:soyuz" }));
+    const worker = createWorker({
+      fetchImpl,
+      resolveIdentity: async () => ({ authenticated: true, clientId: "soyuz" }),
+      readinessMode: "soyuz_rpc_pilot",
+    });
+    const response = await worker.fetch(new Request("https://senku.test/v1/profiles/run_retry_review_v1/evaluate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ schemaVersion: "1", input: {} }),
+    }), {
+      ...env,
+      SENKU_SOYUZ_API_TOKEN: undefined,
+      SENKU_RATE_LIMIT_SOYUZ: { limit },
+    });
+
+    expect(response.status).toBe(429);
+    expect(limit).toHaveBeenCalledWith({ key: "client:soyuz" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps legacy readiness strict and pilot readiness omits only the Soyuz current-token requirement", async () => {
+    const tokenless = { ...env, SENKU_SOYUZ_API_TOKEN: undefined };
+    const legacy = createWorker({ logger: () => undefined });
+    const pilot = createWorker({ readinessMode: "soyuz_rpc_pilot", logger: () => undefined });
+
+    const legacyReady = await legacy.fetch(new Request("https://senku.test/readyz"), tokenless);
+    const pilotReady = await pilot.fetch(new Request("https://senku.test/readyz"), tokenless);
+    const noProvider = await pilot.fetch(new Request("https://senku.test/readyz"), {
+      ...tokenless,
+      OPENROUTER_API_KEY: undefined,
+    });
+    const noOtherCaller = await pilot.fetch(new Request("https://senku.test/readyz"), {
+      ...tokenless,
+      SENKU_KASEKI_API_TOKEN: undefined,
+    });
+    const invalidNext = await pilot.fetch(new Request("https://senku.test/readyz"), {
+      ...tokenless,
+      SENKU_SOYUZ_API_TOKEN_NEXT: "short",
+    });
+    const unpairedNext = await pilot.fetch(new Request("https://senku.test/readyz"), {
+      ...tokenless,
+      SENKU_SOYUZ_API_TOKEN_NEXT: "senku-soyuz-next-token-0123456789abcdef",
+    });
+
+    expect(legacyReady.status).toBe(503);
+    expect(pilotReady.status).toBe(200);
+    expect(noProvider.status).toBe(503);
+    expect(noOtherCaller.status).toBe(503);
+    expect(invalidNext.status).toBe(503);
+    expect(unpairedNext.status).toBe(503);
+  });
+
   it("keeps liveness and readiness checks independent of provider calls", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const worker = createWorker({ fetchImpl, logger: () => undefined });
