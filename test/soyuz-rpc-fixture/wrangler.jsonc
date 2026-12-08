@@ -1,0 +1,16 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "senku-soyuz-rpc-fixture",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-11-08",
+  "vars": {
+    "JEV_MODEL": "~typesafe/jev-latest",
+    "SENKU_PROVIDER_TIMEOUT_MS": "1000"
+  },
+  "ratelimits": [
+    { "name": "SENKU_RATE_LIMIT_IP", "namespace_id": "73101", "simple": { "limit": 120, "period": 60 } },
+    { "name": "SENKU_RATE_LIMIT_KASEKI", "namespace_id": "73102", "simple": { "limit": 60, "period": 60 } },
+    { "name": "SENKU_RATE_LIMIT_SOYUZ", "namespace_id": "73103", "simple": { "limit": 60, "period": 60 } },
+    { "name": "SENKU_RATE_LIMIT_RUSTY_FOSSIL", "namespace_id": "73104", "simple": { "limit": 60, "period": 60 } }
+  ]
+}

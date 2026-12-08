@@ -1,5 +1,14 @@
 interface SoyuzEnvironment {
   SENKU: { fetch(request: Request): Promise<Response> };
+  SENKU_RPC?: {
+    evaluateProfile(request: {
+      schemaVersion: "1";
+      profileId: string;
+      input: Record<string, unknown>;
+      correlationId: string;
+      deadlineAtMs: number;
+    }): Promise<unknown>;
+  };
   SENKU_SOYUZ_API_TOKEN?: string;
   SOYUZ_SIMULATOR_USER_TOKEN?: string;
 }
@@ -373,12 +382,12 @@ function mapSenkuFailure(status: number, payload: unknown): Response {
   return jsonResponse({ error: { code: "JEV_PROVIDER_UNAVAILABLE", message: "JEV analysis could not reach Senku." } }, 502);
 }
 
-async function handleAnalysis(request: Request, env: SoyuzEnvironment): Promise<Response> {
+async function handleAnalysis(request: Request, env: SoyuzEnvironment, transport: "http" | "rpc" = "http"): Promise<Response> {
   if (!env.SOYUZ_SIMULATOR_USER_TOKEN?.trim()
     || request.headers.get("authorization") !== `Bearer ${env.SOYUZ_SIMULATOR_USER_TOKEN}`) {
     return jsonResponse({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }, 401);
   }
-  if (!env.SENKU_SOYUZ_API_TOKEN?.trim()) {
+  if (transport === "http" && !env.SENKU_SOYUZ_API_TOKEN?.trim()) {
     return jsonResponse({ error: { code: "JEV_UNAVAILABLE", message: "JEV analysis is not configured." } }, 503);
   }
 
@@ -411,6 +420,40 @@ async function handleAnalysis(request: Request, env: SoyuzEnvironment): Promise<
   }
 
   const input = buildSenkuInput(profileId, row, source);
+  if (transport === "rpc") {
+    if (!env.SENKU_RPC || typeof env.SENKU_RPC.evaluateProfile !== "function") {
+      return jsonResponse({ error: { code: "JEV_UNAVAILABLE", message: "JEV analysis is not configured." } }, 503);
+    }
+
+    let rpcResult: unknown;
+    try {
+      rpcResult = await env.SENKU_RPC.evaluateProfile({
+        schemaVersion: "1",
+        profileId,
+        input,
+        correlationId: `dec-${crypto.randomUUID()}`,
+        deadlineAtMs: Date.now() + 30_000,
+      });
+    } catch {
+      return jsonResponse({ error: { code: "JEV_PROVIDER_UNAVAILABLE", message: "JEV analysis could not reach Senku." } }, 502);
+    }
+    if (!isRecord(rpcResult)
+      || !Object.hasOwn(rpcResult, "status")
+      || !Object.hasOwn(rpcResult, "body")
+      || !Number.isInteger(rpcResult.status)
+      || (rpcResult.status as number) < 100
+      || (rpcResult.status as number) > 599) {
+      return jsonResponse({ error: { code: "JEV_RESPONSE_INVALID", message: "Senku returned an unsupported decision response." } }, 502);
+    }
+    const status = rpcResult.status as number;
+    if (status < 200 || status >= 300) return mapSenkuFailure(status, rpcResult.body);
+    if (!validSenkuSuccess(rpcResult.body, profileId)) {
+      return jsonResponse({ error: { code: "JEV_RESPONSE_INVALID", message: "Senku returned an unsupported decision response." } }, 502);
+    }
+    const payload = rpcResult.body as { model: string; answers: Record<string, unknown> };
+    return jsonResponse({ data: { model: payload.model, answers: payload.answers } });
+  }
+
   let response: Response;
   try {
     response = await env.SENKU.fetch(new Request(`https://senku.internal/v1/profiles/${profileId}/evaluate`, {
@@ -447,7 +490,10 @@ export default {
   async fetch(request: Request, env: SoyuzEnvironment): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/dashboard/api/analysis/decisions" && request.method === "POST") {
-      return handleAnalysis(request, env);
+      return handleAnalysis(request, env, "http");
+    }
+    if (url.pathname === "/dashboard/api/analysis/decisions-rpc" && request.method === "POST") {
+      return handleAnalysis(request, env, "rpc");
     }
     if (url.pathname.startsWith("/dashboard/api/analysis/decisions")) {
       return jsonResponse({ error: { code: "METHOD_NOT_ALLOWED", message: "Method not allowed." } }, 405);

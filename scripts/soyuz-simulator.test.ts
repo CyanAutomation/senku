@@ -4,6 +4,7 @@ import { createTestHarness } from "wrangler";
 import type { DecisionRequest } from "../src/contracts/decisions.ts";
 import { providerResponse } from "../test/helpers/provider-response.ts";
 import { createOpenRouterSimulator, type OpenRouterScenario } from "../test/helpers/openrouter-simulator.ts";
+import { isSoyuzRpcCall } from "../test/soyuz-rpc-fixture/request.ts";
 import soyuzSimulatorWorker from "../test/soyuz-simulator/worker.ts";
 
 const SOYUZ_USER_TOKEN = "soyuz-simulator-user-token-0000000000000000";
@@ -45,6 +46,13 @@ const harness = createTestHarness({
       secrets: {
         OPENROUTER_API_KEY,
         SENKU_SOYUZ_API_TOKEN: SOYUZ_MACHINE_TOKEN,
+        SENKU_KASEKI_API_TOKEN: KASEKI_MACHINE_TOKEN,
+      },
+    },
+    {
+      configPath: "./test/soyuz-rpc-fixture/wrangler.jsonc",
+      secrets: {
+        OPENROUTER_API_KEY,
         SENKU_KASEKI_API_TOKEN: KASEKI_MACHINE_TOKEN,
       },
     },
@@ -146,6 +154,113 @@ test("simulates Soyuz dashboard decisions over a real Senku Worker Service Bindi
   assert.equal(JSON.stringify(logs).includes(SOYUZ_MACHINE_TOKEN), false, "machine credentials stay out of Worker logs");
   assert.equal(JSON.stringify(logs).includes(OPENROUTER_API_KEY), false, "provider credentials stay out of Worker logs");
   assert.equal(JSON.stringify(logs).includes(TASK_MARKER), false, "raw task prompts stay out of Worker logs");
+});
+
+test("evaluates the retry profile through the named Soyuz RPC role without a token", async () => {
+  openRouter.reset(successfulProviderScenario());
+  const soyuz = harness.getWorker("soyuz-simulator");
+  const input = dashboardRequest("run_retry_review_v1", RETRY_RUN_ID);
+  const response = await soyuz.fetch("https://soyuz.test/dashboard/api/analysis/decisions-rpc", {
+    ...input.init,
+    headers: { ...(input.init.headers as Record<string, string>), "x-senku-caller": "kaseki" },
+  });
+  const body = await response.json() as { data?: { model?: string; answers?: Record<string, unknown> } };
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(Object.keys(body.data ?? {}).sort(), ["answers", "model"]);
+  assert.equal(body.data?.answers && Object.keys(body.data.answers).length, 3);
+  assert.equal(openRouter.callCount, 1, "the named entrypoint uses the existing mock provider fixture");
+  const providerRequest = openRouter.requests[0]?.body as SimulatedProviderRequest | undefined;
+  assert.ok(providerRequest);
+  assert.equal(JSON.stringify(providerRequest).includes(TASK_MARKER), false);
+  assert.equal(Object.hasOwn(body, "status"), false, "RPC output is advisory and cannot replace the Testacoda result");
+
+  const senku = harness.getWorker("senku-soyuz-rpc-fixture");
+  const publicHttp = await senku.fetch("https://senku.test/v1/profiles/run_retry_review_v1/evaluate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ schemaVersion: "1", input: {} }),
+  });
+  assert.equal(publicHttp.status, 503, "public HTTP keeps strict legacy readiness and cannot use the tokenless role");
+  assert.equal(openRouter.callCount, 1, "unauthenticated HTTP never reaches provider evaluation");
+});
+
+test("rejects unauthorized and disallowed RPC requests before inference", async () => {
+  openRouter.reset();
+  const soyuz = harness.getWorker("soyuz-simulator");
+  const unauthorized = dashboardRequest("run_retry_review_v1", RETRY_RUN_ID, "wrong-user-token");
+  const unauthorizedResponse = await soyuz.fetch("https://soyuz.test/dashboard/api/analysis/decisions-rpc", unauthorized.init);
+  const disallowed = dashboardRequest("task_admission_v1", RETRY_RUN_ID);
+  const disallowedResponse = await soyuz.fetch("https://soyuz.test/dashboard/api/analysis/decisions-rpc", disallowed.init);
+
+  assert.equal(unauthorizedResponse.status, 401);
+  assert.equal(disallowedResponse.status, 400);
+  assert.equal(openRouter.callCount, 0);
+});
+
+test("rejects identity fields rather than treating a callerId or header as the RPC identity", () => {
+  const request = {
+    schemaVersion: "1",
+    profileId: "run_retry_review_v1",
+    input: {},
+    correlationId: "dec-00000000-0000-4000-8000-000000000003",
+    deadlineAtMs: Date.now() + 10_000,
+  };
+  assert.equal(isSoyuzRpcCall(request), true);
+  assert.equal(isSoyuzRpcCall({ ...request, callerId: "soyuz" }), false);
+  assert.equal(isSoyuzRpcCall({ ...request, headers: { "x-senku-caller": "soyuz" } }), false);
+});
+
+test("maps RPC provider timeout and invalid output to safe caller errors", async () => {
+  const soyuz = harness.getWorker("soyuz-simulator");
+  const input = dashboardRequest("run_retry_review_v1", RETRY_RUN_ID);
+  openRouter.reset({
+    kind: "response",
+    headersDelayMs: 1_500,
+    body: async (requestBody) => (await providerResponse(requestBody as DecisionRequest)).text(),
+  });
+  const timeout = await soyuz.fetch("https://soyuz.test/dashboard/api/analysis/decisions-rpc", input.init);
+  const timeoutBody = await timeout.text();
+  assert.equal(timeout.status, 504);
+  assert.match(timeoutBody, /JEV_PROVIDER_TIMEOUT/);
+  assert.equal(timeoutBody.includes("synthetic"), false);
+  assert.equal(openRouter.callCount, 1);
+
+  openRouter.reset({
+    kind: "response",
+    body: async (requestBody) => (await providerResponse(requestBody as DecisionRequest, { invalid: true })).text(),
+  });
+  const invalid = await soyuz.fetch("https://soyuz.test/dashboard/api/analysis/decisions-rpc", input.init);
+  const invalidBody = await invalid.text();
+  assert.equal(invalid.status, 502);
+  assert.match(invalidBody, /JEV_RESPONSE_INVALID/);
+  assert.equal(invalidBody.includes(TASK_MARKER), false);
+  assert.equal(openRouter.callCount, 1);
+});
+
+test("does not fall back to authenticated HTTP when the named RPC binding is missing", async () => {
+  openRouter.reset();
+  let legacyCalls = 0;
+  const response = await soyuzSimulatorWorker.fetch(
+    new Request("https://soyuz.test/dashboard/api/analysis/decisions-rpc", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${SOYUZ_USER_TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ profileId: "run_retry_review_v1", runId: RETRY_RUN_ID }),
+    }),
+    {
+      SENKU: { fetch: async () => { legacyCalls += 1; throw new Error("legacy HTTP fallback must remain unused"); } },
+      SENKU_RPC: undefined,
+      SENKU_SOYUZ_API_TOKEN: SOYUZ_MACHINE_TOKEN,
+      SOYUZ_SIMULATOR_USER_TOKEN: SOYUZ_USER_TOKEN,
+    },
+  );
+
+  assert.equal(response.status, 503);
+  assert.equal(legacyCalls, 0);
+  assert.equal(openRouter.callCount, 0);
 });
 
 test("keeps a contradictory retry assessment advisory to the synthetic Testacoda outcome", async () => {

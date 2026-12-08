@@ -1,6 +1,6 @@
 # Soyuz integration testing
 
-Senku keeps an offline Service Binding test for the Soyuz decision boundary. It runs the real Senku Worker in Wrangler's local Workers runtime and binds it to a test-only Soyuz dashboard/client simulator.
+Senku keeps an offline Service Binding and named-entrypoint test for the Soyuz decision boundary. It runs the real Senku Worker in Wrangler's local Workers runtime and binds it to a test-only Soyuz dashboard/client simulator.
 
 ## Offline simulator
 
@@ -14,7 +14,43 @@ The simulator follows the current Soyuz integration shape: a dashboard decision 
 
 Its run fields, retry relationship checks, evidence projections, request envelope, and response mapping mirror the current Soyuz implementation in [`src/jev/analysis.ts`](https://github.com/CyanAutomation/soyuz/blob/main/src/jev/analysis.ts), [`src/jev/senku-client.ts`](https://github.com/CyanAutomation/soyuz/blob/main/src/jev/senku-client.ts), and [`src/jev/senku-response.ts`](https://github.com/CyanAutomation/soyuz/blob/main/src/jev/senku-response.ts). The fixture records are shaped after [`src/db/runs.ts`](https://github.com/CyanAutomation/soyuz/blob/main/src/db/runs.ts). It exercises all four Soyuz-owned profiles: run operations triage, both output review versions, and retry review.
 
-The provider is simulated by the reusable [`createOpenRouterSimulator`](../test/helpers/openrouter-simulator.ts) fetch primitive. It restricts outbound calls to the fixed OpenRouter URL and consumes one queued scenario per request. Scenarios can return synthetic HTTP statuses and headers, reject like a network failure, delay response headers or body chunks, interrupt a stream, or return arbitrary malformed bytes. The integration case returns a 503 and then a valid response on a separately submitted evaluation, proving that the failure stays bounded and a later request can recover without a hidden provider retry.
+The provider is simulated by the reusable [`createOpenRouterSimulator`](../test/helpers/openrouter-simulator.ts) fetch primitive first added for [Senku PR #59](https://github.com/CyanAutomation/senku/pull/59). It restricts outbound calls to the fixed OpenRouter URL and consumes one queued scenario per request. Scenarios can return synthetic HTTP statuses and headers, reject like a network failure, delay response headers or body chunks, interrupt a stream, or return arbitrary malformed bytes. The integration cases return a 503 and then a valid response on a separately submitted evaluation, and exercise the named-entrypoint retry path with timeout and invalid-output scenarios. No live inference credentials are used.
+
+## Fixture-only named RPC prototype
+
+The simulator also declares a local-only `SENKU_RPC` binding to `senku-soyuz-rpc-fixture` with the named entrypoint `SoyuzRoleEntrypoint`. The fixture method accepts only `schemaVersion`, `profileId`, bounded profile `input`, `correlationId`, and `deadlineAtMs`; it rejects extra identity fields. Its configured role is fixed to `soyuz` in Senku code. It reuses Senku's ordinary profile route after assigning that trusted identity in the fixture, so the four-profile allowlist, profile/input schemas, per-IP and per-caller quotas, provider configuration, deadline, response validation, and advisory result contract still apply.
+
+`run_retry_review_v1` succeeds through this binding with `SENKU_SOYUZ_API_TOKEN` absent from the fixture Worker. Direct public HTTP to the same fixture remains on the default bearer path and fails closed before inference. A missing RPC binding does not fall back to `SENKU` HTTP; disallowed profiles, timeout, invalid output, oversized output, and quota failures are rejected. The production dashboard route does not call the RPC client function, and the production Senku Worker does not export this entrypoint.
+
+The exact binding references are:
+
+| State | Soyuz binding or secret | Senku binding or secret |
+| --- | --- | --- |
+| Current authenticated path | `SENKU` → service `senku`; caller secret `SENKU_SOYUZ_API_TOKEN` | HTTP bearer identity `SENKU_SOYUZ_API_TOKEN`; optional rotation slot `SENKU_SOYUZ_API_TOKEN_NEXT` |
+| Local prototype only | `SENKU_RPC` → service `senku-soyuz-rpc-fixture`, entrypoint `SoyuzRoleEntrypoint` in `test/soyuz-simulator/wrangler.jsonc` | `SoyuzRoleEntrypoint` in `test/soyuz-rpc-fixture/worker.ts`; no Soyuz token binding |
+| Possible later production candidate | `SENKU_RPC` → service `senku`, entrypoint `SoyuzRoleEntrypoint` | Not exported or configured in production by this change |
+
+The production `SENKU` HTTP binding, current token, and Senku next-token rotation slot remain unchanged. The `SENKU_RPC` candidate is not present in either production Wrangler configuration, so merging these changes cannot activate the pilot.
+
+## Deployment-principal evidence and blocker
+
+A named entrypoint limits the methods exposed by a binding; it does not identify or restrict the principal that can attach or change that binding. The role is fixed by the service entrypoint configuration. A `callerId` field or HTTP header is caller data and is not an identity source.
+
+The Cloudflare OpenAPI metadata lists `Workers Scripts Write`, `Workers Editor`, `Workers Admin`, and individual-worker editor/admin permissions for Worker upload and settings updates, including service bindings. The connected Cloudflare identity lookup returned a user identity, but read-only `GET /user/tokens/verify` returned HTTP 401 (`Invalid API Token`). Account membership, effective token grants, and deployed binding settings therefore could not be read. No controlled permission checks were run because those require separate approval.
+
+Repository workflow inspection shows Senku's deploy job runs only on pushes to `main` and uses `CLOUDFLARE_API_TOKEN` from the GitHub `cloudflare` environment. The Senku config has `preview_urls: false`; the account's effective preview, CI, and dashboard principal scopes remain unverified. Soyuz PR validation runs a Wrangler dry-run without its deploy token; its main-branch deployment uses the `CLOUDFLARE_API_TOKEN` GitHub environment secret. The effective scope of either deploy secret and any Cloudflare Preview principal cannot be established from checked-in workflow files. The credential inventory also records the owner and approved source for the logical token as unknown and says deployed caller matching and binding state were not verified.
+
+**Caller isolation is unproven, so the authenticated token path remains required.** Do not bind or deploy the production candidate until read-only IAM evidence shows exactly which principals can update Soyuz and Senku Worker bindings, including CI and Preview, and proves those principals cannot broaden decision access. A method-limited entrypoint alone does not satisfy that check.
+
+## Staged cutover and rollback plan
+
+1. Keep the current `SENKU` HTTP binding and `SENKU_SOYUZ_API_TOKEN` on both Workers. Repair or verify production readiness only after separate approval.
+2. Before any pilot, obtain read-only IAM evidence for the effective Cloudflare and GitHub deployment principals, including Preview and CI. Verify the Senku provider configuration, limiter bindings, four-profile permissions, and the retained token route. Confirm there are no other deployed callers; source search finds the Soyuz integration as the only production caller in these repositories, but the deployed inventory and traffic have not been verified.
+3. In a separately approved isolated staging deployment, install Senku's named entrypoint first while retaining the old HTTP route and token. Verify old Soyuz → new Senku compatibility, then attach Soyuz's `SENKU_RPC` binding and explicitly select the RPC route. New Soyuz → old Senku is incompatible because the older Worker has no named method; deploy Senku first.
+4. Never fall back automatically to anonymous HTTP or another identity. If the RPC path fails, explicitly restore Soyuz to the authenticated `SENKU` route while its token remains present. Only then may Senku be rolled back. Old Soyuz → new Senku remains compatible while the old route and token are retained.
+5. Observe the pilot for at least 30 consecutive days with no legacy calls, after an approved start date. Use only bounded operational metadata. Keep the old authenticated path and token available throughout that window. Any later token retirement requires separate approval and confirmed zero callers.
+
+This fixture-only patch performs no deployment, live inference, production IAM change, or token deletion.
 
 The suite requires neither live credentials nor a Cloudflare account. It does not reproduce Soyuz's full OAuth implementation, D1 persistence, dashboard authorization, or run lifecycle. Its purpose is to test the Service Binding protocol and Senku's real profile routes with realistic evidence projections. Provider unit tests separately cover the full HTTP status classification, malformed JSON and UTF-8, content type, answer validation, response size limit, delayed headers, and body timeout.
 
