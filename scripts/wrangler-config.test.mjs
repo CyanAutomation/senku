@@ -5,6 +5,7 @@ import test from "node:test";
 const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 const varsExample = await readFile(new URL("../.dev.vars.example", import.meta.url), "utf8");
 const permissionsSource = await readFile(new URL("../src/auth/permissions.ts", import.meta.url), "utf8");
+const providerCanaryWorkflow = await readFile(new URL("../.github/workflows/provider-canary.yml", import.meta.url), "utf8");
 
 function namesFromVarsExample(contents) {
   return new Set(contents.split(/\r?\n/)
@@ -68,4 +69,22 @@ test("local vars example names all required client credentials without bootstrap
   ]) {
     assert.equal(varsExampleNames.has(optionalName), false, `${optionalName} must stay out of the default local bootstrap`);
   }
+});
+
+test("provider canary keeps its URL in configuration and supplies route authorization conditionally", () => {
+  assert.ok(
+    providerCanaryWorkflow.includes("SENKU_PROVIDER_REQUEST_URL: ${{ vars.SENKU_PROVIDER_REQUEST_URL }}"),
+    "provider URL must come from a repository variable",
+  );
+  assert.equal(
+    providerCanaryWorkflow.includes("SENKU_PROVIDER_REQUEST_URL: ${{ secrets."),
+    false,
+    "provider URL must not be treated as a secret",
+  );
+  assert.ok(
+    providerCanaryWorkflow.includes(
+      "SENKU_PROVIDER_AUTHORIZATION: ${{ vars.SENKU_PROVIDER_REQUEST_URL == 'https://openrouter.ai/api/alpha/decisions' && secrets.SENKU_CANARY_PROVIDER_AUTHORIZATION || '' }}",
+    ),
+    "route authorization must be supplied only when the selected URL requires it",
+  );
 });
