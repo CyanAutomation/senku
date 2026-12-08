@@ -6,6 +6,7 @@ const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.met
 const varsExample = await readFile(new URL("../.dev.vars.example", import.meta.url), "utf8");
 const permissionsSource = await readFile(new URL("../src/auth/permissions.ts", import.meta.url), "utf8");
 const providerCanaryWorkflow = await readFile(new URL("../.github/workflows/provider-canary.yml", import.meta.url), "utf8");
+const defaultWorkerVarNames = new Set(Object.keys(config.vars ?? {}));
 
 function namesFromVarsExample(contents) {
   return new Set(contents.split(/\r?\n/)
@@ -53,21 +54,23 @@ test("production Wrangler config binds per-IP and per-client admission limits", 
   assert.ok((config.ratelimits ?? []).every(({ simple }) => [10, 60].includes(simple.period)));
 });
 
-test("local vars example names all required client credentials without bootstrapping optional paths", () => {
+test("local vars example names required runtime credentials without bootstrapping optional paths", () => {
   const missingRequiredNames = requiredClientTokenNames(permissionsSource)
     .filter((name) => !varsExampleNames.has(name));
 
   assert.deepEqual(missingRequiredNames, [], "required client credential names are missing from .dev.vars.example");
-  assert.ok(varsExampleNames.has("SENKU_PROVIDER_REQUEST_URL"), "provider URL configuration name is missing from .dev.vars.example");
   assert.ok(varsExampleNames.has("OPENROUTER_API_KEY"), "default OpenRouter route credential name is missing from .dev.vars.example");
   for (const optionalName of [
+    "SENKU_PROVIDER_REQUEST_URL",
     "SENKU_PROVIDER_AUTHORIZATION",
+    "SENKU_CANARY_PROVIDER_AUTHORIZATION",
     "SENKU_RUSTY_FOSSIL_API_TOKEN",
     "SENKU_RUSTY_FOSSIL_API_TOKEN_NEXT",
     "SENKU_KASEKI_API_TOKEN_NEXT",
     "SENKU_SOYUZ_API_TOKEN_NEXT",
   ]) {
     assert.equal(varsExampleNames.has(optionalName), false, `${optionalName} must stay out of the default local bootstrap`);
+    assert.equal(defaultWorkerVarNames.has(optionalName), false, `${optionalName} must stay out of default Worker vars`);
   }
 });
 
