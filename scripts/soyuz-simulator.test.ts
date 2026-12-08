@@ -178,11 +178,37 @@ test("evaluates the retry profile through the named Soyuz RPC role without a tok
   const senku = harness.getWorker("senku-soyuz-rpc-fixture");
   const publicHttp = await senku.fetch("https://senku.test/v1/profiles/run_retry_review_v1/evaluate", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-senku-caller": "soyuz" },
     body: JSON.stringify({ schemaVersion: "1", input: {} }),
   });
   assert.equal(publicHttp.status, 503, "public HTTP keeps strict legacy readiness and cannot use the tokenless role");
   assert.equal(openRouter.callCount, 1, "unauthenticated HTTP never reaches provider evaluation");
+});
+
+test("keeps public HTTP and the other machine identity outside the Soyuz role", async () => {
+  openRouter.reset();
+  const senku = harness.getWorker("senku");
+
+  const kasekiProfiles = await senku.fetch("https://senku.test/v1/profiles", {
+    headers: { authorization: `Bearer ${KASEKI_MACHINE_TOKEN}` },
+  });
+  const kasekiProfileList = await kasekiProfiles.json() as { profiles?: Array<{ id?: string }> };
+  assert.equal(kasekiProfiles.status, 200);
+  assert.ok(kasekiProfileList.profiles?.some(({ id }) => id === "task_admission_v1"));
+  assert.equal(kasekiProfileList.profiles?.some(({ id }) => id === "run_retry_review_v1"), false);
+
+  const crossIdentity = await senku.fetch("https://senku.test/v1/profiles/run_retry_review_v1", {
+    headers: { authorization: `Bearer ${KASEKI_MACHINE_TOKEN}` },
+  });
+  assert.equal(crossIdentity.status, 403, "Kaseki cannot borrow the Soyuz profile allowlist");
+
+  const spoofedHttp = await senku.fetch("https://senku.test/v1/profiles/run_retry_review_v1/evaluate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-senku-caller": "soyuz" },
+    body: JSON.stringify({ schemaVersion: "1", input: {} }),
+  });
+  assert.equal(spoofedHttp.status, 401, "a public caller header is not an authenticated identity");
+  assert.equal(openRouter.callCount, 0, "neither public HTTP request reaches provider evaluation");
 });
 
 test("rejects unauthorized and disallowed RPC requests before inference", async () => {
