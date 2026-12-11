@@ -324,21 +324,28 @@ const scenarios = [
     });
 
     const invalidOutputLogs: Array<Record<string, unknown>> = [];
+    const invalidOutputEvidence = "private-invalid-output-evidence-marker";
     const invalidOutput = await createWorker({
       fetchImpl: async (_input, init) => providerResponse(JSON.parse(String(init?.body)) as DecisionRequest, { invalid: true }),
       logger: (record) => invalidOutputLogs.push(record as Record<string, unknown>),
     }).fetch(request("/v1/profiles/validation_recovery_v1/evaluate", {
       method: "POST", token: KASEKI_TOKEN,
-      body: { schemaVersion: "1", input: { command: "npm test", exitCode: 1, output: "safe" } }, contentType: "application/json",
+      body: { schemaVersion: "1", input: { command: "npm test", exitCode: 1, output: invalidOutputEvidence } }, contentType: "application/json",
     }), env);
     expect(invalidOutput.status).toBe(502);
-    expect((await invalidOutput.json() as { error: { code: string } }).error.code).toBe("INVALID_PROVIDER_RESPONSE");
+    const invalidOutputBody = await invalidOutput.json() as { error: { code: string } };
+    expect(invalidOutputBody.error.code).toBe("INVALID_PROVIDER_RESPONSE");
+    expect(invalidOutputBody).not.toHaveProperty("result");
+    expect(JSON.stringify(invalidOutputBody)).not.toContain(invalidOutputEvidence);
+    expect(JSON.stringify(invalidOutputBody)).not.toContain("test-openrouter-key");
     expect(invalidOutputLogs.at(-1)).toMatchObject({
       event: "profile.evaluation_failed",
       errorCode: "INVALID_PROVIDER_RESPONSE",
       providerDiagnosticCode: "response_answer_set_mismatch",
     });
     expect(JSON.stringify(invalidOutputLogs)).not.toContain("upstream private response");
+    expect(JSON.stringify(invalidOutputLogs)).not.toContain(invalidOutputEvidence);
+    expect(JSON.stringify(invalidOutputLogs)).not.toContain("test-openrouter-key");
   });
 
   it("logs a bounded fetch failure class without exposing the low-level cause", async () => {
