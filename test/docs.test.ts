@@ -18,10 +18,12 @@ class MockElement {
   href = "";
   children: MockElement[] = [];
   attributes = new Map<string, string>();
-  listeners = new Map<string, SubmitListener>();
+  listeners = new Map<string, SubmitListener[]>();
 
   addEventListener(type: string, listener: SubmitListener): void {
-    this.listeners.set(type, listener);
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
   }
 
   appendChild(node: MockElement): MockElement {
@@ -101,9 +103,10 @@ function createDocsHarness(html: string, fetchMock: FetchLike) {
 
   const ui = initialize(documentMock, fetchMock, AbortController, setTimer, clearTimer, objectUrls, Blob);
   const submit = () => {
-    const handler = ui.form.listeners.get("submit");
-    if (!handler) throw new Error("Docs submit handler was not registered");
-    return handler({ preventDefault() {} });
+    const listeners = [...(ui.form.listeners.get("submit") ?? [])];
+    if (listeners.length === 0) throw new Error("Docs submit handler was not registered");
+    const event = { preventDefault() {} };
+    return Promise.all(listeners.map((listener) => listener(event))).then(() => undefined);
   };
 
   return {
@@ -141,7 +144,8 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 function cssToken(block: string, name: string): string {
-  const value = new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i").exec(block)?.[1];
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const value = new RegExp(`${escapedName}:\\s*(#[0-9a-f]{6})`, "i").exec(block)?.[1];
   if (!value) throw new Error(`CSS token ${name} was not found`);
   return value;
 }
@@ -209,6 +213,11 @@ describe("HTML API documentation", () => {
     }
   });
 
+  it("matches CSS token names literally when they contain regex metacharacters", () => {
+    expect(() => cssToken("--colorXlink: #ffffff", "--color.link")).toThrow("CSS token --color.link was not found");
+    expect(cssToken("--color.link: #123456", "--color.link")).toBe("#123456");
+  });
+
   it("keeps the existing bearer request contract and clears the token after a successful mock response", async () => {
     const worker = createWorker({ logger: () => undefined });
     const response = await worker.fetch(new Request("https://senku.test/docs/"), {});
@@ -233,6 +242,22 @@ describe("HTML API documentation", () => {
     expect(harness.form.getAttribute("aria-busy")).toBe(null);
     expect(harness.status.textContent).toContain("Documentation loaded");
     expect(harness.setTimer.mock.calls[0]?.[1]).toBeGreaterThan(0);
+  });
+
+  it("dispatches all listeners registered for a submit event in the test harness", async () => {
+    const worker = createWorker({ logger: () => undefined });
+    const response = await worker.fetch(new Request("https://senku.test/docs/"), {});
+    const html = await response.text();
+    const fetchMock = vi.fn<FetchLike>(async () => openApiResponse());
+    const harness = createDocsHarness(html, fetchMock);
+    const additionalListener = vi.fn<SubmitListener>(() => undefined);
+    harness.form.addEventListener("submit", additionalListener);
+    harness.tokenInput.value = "mock-bearer-token";
+
+    await harness.submit();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(additionalListener).toHaveBeenCalledTimes(1);
   });
 
   it("ignores duplicate submit events while permission-filtered docs are loading", async () => {
