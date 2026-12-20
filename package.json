@@ -25,15 +25,15 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.8.2",
-    "@redocly/openapi-core": "2.87.0",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@redocly/openapi-core": "2.91.0",
     "@utcp/http": "1.1.14",
     "@utcp/sdk": "1.2.0",
     "@vitest/coverage-v8": "5.1.2",
-    "fallow": "^3.53.0",
-    "tsx": "^4.23.15",
+    "fallow": "^3.57.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "5.1.2",
-    "wrangler": "^4.166.0"
+    "wrangler": "^4.173.1"
   }
 }
