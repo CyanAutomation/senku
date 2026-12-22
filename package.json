@@ -9,6 +9,8 @@
     "node": ">=26 <27"
   },
   "scripts": {
+    "fallow:audit": "./node_modules/.bin/fallow audit",
+    "fallow:staged": "npm run fallow:audit -- --staged --gate new-only",
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && npm run validate:openapi && node --test scripts/wrangler-config.test.mjs scripts/audit-dependencies.test.mjs scripts/scorecard-workflow.test.mjs && tsx --test scripts/soyuz-simulator.test.ts",
