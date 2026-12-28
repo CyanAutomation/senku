@@ -1,5 +1,10 @@
 # Senku agent guidance
 
+## Programmatic capability parity
+
+- For each meaningful user-visible data read or domain action, provide a documented, typed, tested programmatic equivalent where appropriate. Share domain logic, validation, and authorization across callers. Do not weaken authorization, expose privileged operations outside existing authorization/trust boundaries, or add endpoints for presentation-only behavior. New features should demonstrate parity or document a concise rationale.
+- This repository is an evaluation API and UTCP service; keep profile-evaluation contracts and tests aligned across HTTP and discovery surfaces.
+
 ## Changed-code Fallow audit
 
 - Install locked dependencies with Node 26 from `.nvmrc` and `npm ci`. Use the lockfile-installed Fallow `4.0.1`; do not use a global or unpinned copy.
