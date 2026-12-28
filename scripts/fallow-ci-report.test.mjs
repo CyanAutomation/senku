@@ -11,8 +11,11 @@ import { artifactReport, classifyAudit, summarize } from './fallow-ci-report.mjs
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
 const sample = verdict => ({
-  kind: 'audit', command: 'audit', schema_version: 15, verdict,
+  kind: 'audit', command: 'audit', version: '3.59.1', schema_version: 15, verdict,
   changed_files_count: 2, base_ref: base, head_sha: head.slice(0, 7),
+  dead_code: { schema_version: 13, total_issues: 0, summary: {}, workspace_diagnostics: [] },
+  complexity: { schema_version: 14, findings: [], summary: {}, vital_signs: {} },
+  duplication: { schema_version: 10, clone_groups: [], stats: {} },
   attribution: {
     gate: 'new-only',
     dead_code_introduced: 0, dead_code_inherited: 12,
@@ -21,6 +24,49 @@ const sample = verdict => ({
     complexity_worsened: 1, diff_risk_introduced: 0,
   },
   gate_outcomes: { 'audit-verdict': { status: verdict, enforced: true } },
+});
+
+const realFixture = name => JSON.parse(readFileSync(new URL('./fixtures/' + name, import.meta.url), 'utf8'));
+
+test('version-matched real Fallow v3 and v4 audit reports pass the correct adapter', () => {
+  for (const [name, expectedVersion] of [
+    ['fallow-v3-audit.json', '3.59.1'],
+    ['fallow-v4-audit.json', '4.0.1'],
+  ]) {
+    const fixture = realFixture(name);
+    const result = classifyAudit(fixture.report, fixture.process_status, fixture.expected_base_sha,
+      fixture.expected_head_sha, expectedVersion, 'enabled');
+    assert.equal(result.label, 'Clean', name);
+    assert.equal(result.exit, 0, name);
+    assert.equal(result.report.version, expectedVersion, name);
+  }
+});
+
+test('the v4 adapter rejects the wrong version, schema, styling scope, baseline and required evidence', () => {
+  const fixture = realFixture('fallow-v4-audit.json');
+  const invalidReports = [
+    report => { report.version = '4.0.2'; },
+    report => { report.protocol_version = 2; },
+    report => { report.schema_version = 15; },
+    report => { report.base_snapshot_skipped = true; },
+    report => { report.attribution.gate = 'all'; },
+    report => { delete report.health; },
+    report => { report.health.sections = ['complexity', 'vital-signs']; },
+    report => { delete report.health.findings; },
+    report => { report.workspace_diagnostics = [{ degrades_analysis: true }]; },
+    report => { report.workspace_diagnostics = [null]; },
+    report => { report.exit_code = 1; },
+  ];
+  for (const mutate of invalidReports) {
+    const report = structuredClone(fixture.report);
+    mutate(report);
+    const result = classifyAudit(report, fixture.process_status, fixture.expected_base_sha,
+      fixture.expected_head_sha, '4.0.1', 'enabled');
+    assert.equal(result.exit, 2);
+    assert.equal(result.label, 'Audit execution error');
+  }
+  assert.equal(classifyAudit(null, 0, fixture.expected_base_sha, fixture.expected_head_sha,
+    '4.0.1', 'enabled').exit, 2);
 });
 
 test('clean, warnings and introduced findings are distinct advisory outcomes', () => {
@@ -79,7 +125,7 @@ test('known optional gate statuses permit explicitly unenforced or skipped outco
 
 test('degrading analysis diagnostics fail closed without blocking informational diagnostics', () => {
   const report = sample('pass');
-  report.dead_code = { workspace_diagnostics: [{ kind: 'boundaries-not-configured' }] };
+  report.dead_code.workspace_diagnostics.push({ kind: 'boundaries-not-configured' });
   assert.equal(classifyAudit(report, 0, base, head).exit, 0);
   report.dead_code.workspace_diagnostics.push({ kind: 'source-parse-degraded', degrades_analysis: true });
   assert.equal(classifyAudit(report, 0, base, head).exit, 2);
@@ -123,6 +169,20 @@ test('CLI keeps verdict on summary write failure and isolates raw JSON from work
     const unresolved = spawnSync(process.execPath, [script, path, '0', base, head], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: dir } });
     assert.equal(unresolved.status, 2);
     assert.match(unresolved.stdout, /does not uniquely resolve/);
+
+    report.base_ref = currentHead;
+    report.head_sha = currentHead.slice(0, 7);
+    for (const [index, contents] of ['', '{', JSON.stringify(report).slice(0, -1)].entries()) {
+      const invalid = join(dir, 'invalid-' + index + '.json');
+      const artifact = join(dir, 'invalid-artifact-' + index + '.json');
+      writeFileSync(invalid, contents);
+      const run = spawnSync(process.execPath, [script, invalid, '0', currentHead, currentHead, artifact], {
+        encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: dir },
+      });
+      assert.equal(run.status, 2, run.stderr);
+      assert.match(run.stdout, /Audit execution error/);
+      assert.equal(existsSync(artifact), false);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -161,13 +221,13 @@ test('CLI logs captured tool diagnostics with workflow commands disabled', () =>
 test('structured artifact and examples are bounded, attributed, and command-safe', () => {
   const report = sample('warn');
   report.version = '3.59.1';
-  report.complexity = { findings: [
+  report.complexity = { ...report.complexity, findings: [
     { introduced: false, attribution: 'inherited', path: 'src/inherited.js', name: 'inherited' },
     { introduced: false, attribution: 'worsened', path: 'src/a.js', line: 4, name: 'f\n::error::bad`', raw: 'SECRET_FRAGMENT' },
     ...Array.from({ length: 210 }, (_, i) => ({ introduced: true, path: 'src/b.js', line: i + 1, name: 'newFn' + i })),
   ] };
-  report.duplication = { clone_groups: [{ introduced: true, instances: [{ file: 'src/c.js', start_line: 3, fragment: 'SECRET_FRAGMENT' }] }] };
-  report.dead_code = { unused_files: [{ introduced: true, path: 'src/unused.js', actions: ['SECRET_FRAGMENT'] }] };
+  report.duplication = { ...report.duplication, clone_groups: [{ introduced: true, instances: [{ file: 'src/c.js', start_line: 3, fragment: 'SECRET_FRAGMENT' }] }] };
+  report.dead_code = { ...report.dead_code, unused_files: [{ introduced: true, path: 'src/unused.js', actions: ['SECRET_FRAGMENT'] }] };
   const result = classifyAudit(report, 0, base, head);
   const artifact = artifactReport(result, base, head);
   assert.equal(artifact.head_sha, head);
@@ -183,14 +243,116 @@ test('structured artifact and examples are bounded, attributed, and command-safe
   assert.doesNotMatch(summary, /SECRET_FRAGMENT|::error::|src\/inherited/);
 });
 
+test('v4 identity projection includes introduced architecture findings and skips invalid identities', () => {
+  const fixture = realFixture('fallow-v4-audit.json');
+  const report = structuredClone(fixture.report);
+  report.architecture.findings = [
+    { rule: 'boundary-violation', introduced: true, location: { path: 'src/a.js', line: 3 } },
+    { rule: 'circular-dependency', details: { introduced: true, path: 'src/b.js', line: 8 } },
+    { rule: 'inherited-rule', introduced: false, location: { path: 'src/c.js', line: 2 } },
+    { rule: 'missing-path', introduced: true },
+    { rule: 7, introduced: true, location: { path: 'src/d.js', line: 4 } },
+  ];
+  report.architecture.summary.total_findings = report.architecture.findings.length;
+  report.summary.total_findings = report.architecture.findings.length;
+  const result = classifyAudit(report, fixture.process_status, fixture.expected_base_sha,
+    fixture.expected_head_sha, '4.0.1', 'enabled');
+  assert.equal(result.exit, 0);
+  const artifact = artifactReport(result, fixture.expected_base_sha, fixture.expected_head_sha);
+  assert.deepEqual(artifact.findings.map(finding => [finding.kind, finding.rule, finding.path]), [
+    ['architecture', 'boundary-violation', 'src/a.js'],
+    ['architecture', 'circular-dependency', 'src/b.js'],
+  ]);
+  assert.equal(artifact.attribution.architecture_introduced, 4);
+  assert.equal(artifact.attribution.architecture_inherited, 1);
+});
+
+function addFixtureCaseFiles(context, fixture) {
+  if (fixture.orphan) writeFileSync(context.path('src/unused.js'), 'export const unused = 1;\n');
+  for (const [file, source] of Object.entries(fixture.extraFiles ?? {})) {
+    mkdirSync(join(context.dir, file.slice(0, file.lastIndexOf('/'))), { recursive: true });
+    writeFileSync(context.path(file), source);
+  }
+}
+
+function assertFixtureSpecificIdentities(fixture, retained, report) {
+  if (fixture.label === 'architecture') {
+    assert.ok(report.architecture.findings.some(finding => finding.rule === 'circular-dependency'));
+    assert.ok(retained.findings.some(finding => finding.kind === 'architecture' && finding.rule === 'circular-dependency'));
+  }
+  if (fixture.label === 'fail') {
+    assert.ok(retained.findings.some(finding => finding.kind === 'dead_code' && finding.path === 'src/unused.js'));
+  }
+  if (fixture.expected === 'warn') {
+    assert.ok(retained.findings.some(finding => finding.attribution === 'worsened' && finding.name === 'choose'));
+  }
+}
+
+function runFixtureCase(context, baseRef, fixture) {
+  context.git('checkout', '--detach', baseRef);
+  addFixtureCaseFiles(context, fixture);
+  const headRef = context.commit(fixture.label, fixture.source);
+  const run = context.audit(baseRef);
+  assert.equal(run.status, fixture.status, run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.equal(report.verdict, fixture.expected);
+  assert.equal(report.version, context.expectedVersion);
+
+  const input = context.path(fixture.label + '.json');
+  const output = context.path(fixture.label + '-artifact.json');
+  writeFileSync(input, run.stdout);
+  const classified = context.runReporter(input, run.status, baseRef, headRef, output);
+  assert.equal(classified.status, 0, classified.stderr);
+  const retained = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(retained.schema_version, 2);
+  assert.equal(retained.verdict, fixture.expected);
+  assert.equal(retained.base_ref, baseRef);
+  assert.equal(retained.head_sha, headRef);
+  assertFixtureSpecificIdentities(fixture, retained, report);
+  // Retention errors fail even when the underlying audit is valid.
+  assert.equal(context.runReporter(input, run.status, baseRef, headRef, output).status, 2);
+}
+
+function verifyMalformedFixtureReport(context, baseRef) {
+  const invalid = context.audit('not-a-valid-ref');
+  assert.equal(invalid.status, 2);
+  const malformed = context.path('malformed.json');
+  const invalidArtifact = context.path('invalid-artifact.json');
+  const headRef = context.git('rev-parse', 'HEAD');
+  writeFileSync(malformed, '{broken');
+  assert.equal(context.runReporter(malformed, 0, baseRef, headRef, invalidArtifact).status, 2);
+  assert.equal(context.runReporter(malformed, invalid.status, baseRef, headRef, invalidArtifact).status, 2);
+  assert.equal(existsSync(invalidArtifact), false);
+}
+
+function createRealFixtureContext({ dir, script, fallow, expectedVersion }) {
+  const path = name => join(dir, name);
+  const diagnostics = path('diagnostics.txt');
+  const env = { ...process.env, GITHUB_STEP_SUMMARY: path('summary.md') };
+  const git = (...args) => execFileSync('git', args, {
+    cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const commit = (name, source) => {
+    writeFileSync(path('src/index.js'), source);
+    git('add', 'src');
+    git('commit', '-m', name);
+    return git('rev-parse', 'HEAD');
+  };
+  const audit = ref => spawnSync(process.execPath,
+    [fallow, 'audit', '--base', ref, '--gate', 'new-only', '--format', 'json'],
+    { cwd: dir, encoding: 'utf8', env });
+  const runReporter = (input, status, baseRef, headRef, artifact) =>
+    spawnSync(process.execPath, [script, input, String(status), baseRef, headRef, artifact,
+      diagnostics, expectedVersion, 'enabled'], { cwd: dir, encoding: 'utf8', env });
+  return { dir, path, git, commit, audit, runReporter, diagnostics, expectedVersion };
+}
+
 test('real locked Fallow audits verify clean, warnings, findings and execution errors in a disposable Git fixture', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fallow-ci-real-'));
   const script = fileURLToPath(new URL('./fallow-ci-report.mjs', import.meta.url));
   const fallow = fileURLToPath(new URL('../node_modules/fallow/bin/fallow', import.meta.url));
   const expectedVersion = JSON.parse(readFileSync(new URL('../node_modules/fallow/package.json', import.meta.url), 'utf8')).version;
-  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const path = name => join(dir, name);
-  const env = { ...process.env, GITHUB_STEP_SUMMARY: path('summary.md') };
+  const context = createRealFixtureContext({ dir, script, fallow, expectedVersion });
   const existing = [
     'function choose(x) {',
     ...Array.from({ length: 4 }, (_, i) => '  if (x === ' + i + ') return ' + i + ';'),
@@ -199,63 +361,29 @@ test('real locked Fallow audits verify clean, warnings, findings and execution e
     'console.log(choose(Number(process.argv[2])));',
     '',
   ].join('\n');
-  const commit = (name, source) => {
-    writeFileSync(path('src/index.js'), source);
-    git('add', 'src');
-    git('commit', '-m', name);
-    return git('rev-parse', 'HEAD');
-  };
-  const audit = ref => spawnSync(process.execPath,
-    [fallow, 'audit', '--base', ref, '--gate', 'new-only', '--format', 'json'], { cwd: dir, encoding: 'utf8', env });
-  const runReporter = (input, status, baseRef, headRef, artifact) =>
-    spawnSync(process.execPath, [script, input, String(status), baseRef, headRef, artifact], { cwd: dir, encoding: 'utf8', env });
   try {
-    git('init', '-q');
-    git('config', 'user.email', 'test@example.test');
-    git('config', 'user.name', 'Fallow fixture');
-    mkdirSync(path('src'));
-    mkdirSync(path('node_modules')); // no fixture dependencies
-    writeFileSync(path('package.json'), JSON.stringify({ name: 'audit-fixture', private: true, type: 'module', main: 'src/index.js' }));
-    writeFileSync(path('.fallowrc.json'), JSON.stringify({ entry: ['src/index.js'], health: { maxCognitive: 3, maxCyclomatic: 3 } }));
-    git('add', 'package.json', '.fallowrc.json');
-    const baseRef = commit('base', existing);
+    context.git('init', '-q');
+    context.git('config', 'user.email', 'test@example.test');
+    context.git('config', 'user.name', 'Fallow fixture');
+    mkdirSync(context.path('src'));
+    mkdirSync(context.path('node_modules')); // no fixture dependencies
+    writeFileSync(context.path('package.json'), JSON.stringify({ name: 'audit-fixture', private: true, type: 'module', main: 'src/index.js' }));
+    writeFileSync(context.path('.fallowrc.json'), JSON.stringify({ entry: ['src/index.js'], health: { maxCognitive: 3, maxCyclomatic: 3 } }));
+    writeFileSync(context.diagnostics, '');
+    context.git('add', 'package.json', '.fallowrc.json');
+    const baseRef = context.commit('base', existing);
 
     const cases = [
       { label: 'clean', expected: 'pass', status: 0, source: existing.replace('console.log', 'console.info') },
       { label: 'warn', expected: 'warn', status: 0, source: existing.replace('  return -1;', '  if (x === 4) return 4;\n  return -1;') },
       { label: 'fail', expected: 'fail', status: 1, source: existing, orphan: true },
+      { label: 'architecture', expected: 'fail', status: 1,
+        source: 'import { a } from "./a.js";\nconsole.log(a());\n',
+        extraFiles: { 'src/a.js': 'import { b } from "./b.js"; export const a = () => b();\n',
+          'src/b.js': 'import { a } from "./a.js"; export const b = () => a();\n' } },
     ];
-    for (const fixture of cases) {
-      git('checkout', '--detach', baseRef);
-      if (fixture.orphan) writeFileSync(path('src/unused.js'), 'export const unused = 1;\n');
-      const headRef = commit(fixture.label, fixture.source);
-      const run = audit(baseRef);
-      assert.equal(run.status, fixture.status, run.stderr);
-      const report = JSON.parse(run.stdout);
-      assert.equal(report.verdict, fixture.expected);
-      assert.equal(report.version, expectedVersion);
-      const input = path(fixture.label + '.json');
-      const output = path(fixture.label + '-artifact.json');
-      writeFileSync(input, run.stdout);
-      const classified = runReporter(input, run.status, baseRef, headRef, output);
-      assert.equal(classified.status, 0, classified.stderr);
-      const retained = JSON.parse(readFileSync(output, 'utf8'));
-      assert.equal(retained.verdict, fixture.expected);
-      assert.equal(retained.base_ref, baseRef);
-      assert.equal(retained.head_sha, headRef);
-      if (fixture.expected === 'warn') assert.ok(retained.findings.some(finding => finding.attribution === 'worsened' && finding.name === 'choose'));
-      if (fixture.expected === 'fail') assert.ok(retained.findings.some(finding => finding.kind === 'dead_code' && finding.path === 'src/unused.js'));
-      // Retention errors fail even when the underlying audit is valid.
-      assert.equal(runReporter(input, run.status, baseRef, headRef, output).status, 2);
-    }
-    const invalid = audit('not-a-valid-ref');
-    assert.equal(invalid.status, 2);
-    const malformed = path('malformed.json');
-    const invalidArtifact = path('invalid-artifact.json');
-    writeFileSync(malformed, '{broken');
-    assert.equal(runReporter(malformed, 0, baseRef, git('rev-parse', 'HEAD'), invalidArtifact).status, 2);
-    assert.equal(runReporter(malformed, invalid.status, baseRef, git('rev-parse', 'HEAD'), invalidArtifact).status, 2);
-    assert.equal(existsSync(invalidArtifact), false);
+    for (const fixture of cases) runFixtureCase(context, baseRef, fixture);
+    verifyMalformedFixtureReport(context, baseRef);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
