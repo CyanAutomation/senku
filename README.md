@@ -1,5 +1,7 @@
 # Senku
 
+[![CI](https://github.com/CyanAutomation/senku/actions/workflows/ci.yml/badge.svg)](https://github.com/CyanAutomation/senku/actions/workflows/ci.yml) [![CodeQL](https://github.com/CyanAutomation/senku/actions/workflows/codeql.yml/badge.svg)](https://github.com/CyanAutomation/senku/actions/workflows/codeql.yml)
+
 Senku is a stateless Cloudflare Worker that provides bounded, typed JEV decisions to Kaseki-Agent, Soyuz, and Rusty-Fossil.
 
 The public interface is described in [docs/CONTRACT.md](docs/CONTRACT.md), and the profile schemas are in [docs/PROFILES.md](docs/PROFILES.md). Deployment endpoints, account identifiers, active version details, and live usage belong in environment-specific operations systems and are intentionally omitted here.
